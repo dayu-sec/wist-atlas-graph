@@ -7,10 +7,10 @@ wist-atlas 的**图谱内核**。`wist-atlas-web`（独立部署）与 `wist-fie
 
 - **领域类型**：`HostProcessTopologyGraph` / `HostProcessTopologyNode` / 各 DTO。
 - **版式算法**（纯函数）：聚焦剖面（主机 + 一圈对象）、运行时网格（主机 → 运行时 → 分组）、
-  服务焦点图（服务 → 实例 → 监听进程）、VPC 包含版式（VPC 框 → 子网框 → 主机卡 → EIP 引脚）。
+  服务焦点图（服务 → 实例 → 监听进程）、VPC 网络图（VPC 框 → 子网泳道 → 主机图标块）。
   给固定图喂进去，出来的坐标可断言。
 - **VPC 网络图组件**：`@dayu-sec/wist-atlas-graph/network-domain`（独立子入口，不经过 `/ui`，
-  不会把 cytoscape 带进宿主主包）。
+  不会把 cytoscape 带进宿主主包）。主机是小图标块、EIP 内联、空子网默认折叠。
 - **画布装配**：`buildDisplayGraph` —— TopN、溢出节点、单进程折叠、容器/服务实例从属。
   后端给的是完整事实（一台机器几百个进程），画布给的是有限视口，这层决定「先看什么」。
 - **口径**：节点状态（`resolveNodeStatus`）、健康计数、搜索索引、遥测（示例数据）。

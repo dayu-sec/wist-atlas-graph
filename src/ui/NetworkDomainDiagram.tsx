@@ -1,12 +1,7 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { HostProcessTopologyGraph, HostProcessTopologyNode, Theme } from '../index';
-import {
-  computeNetworkDomainLayout,
-  getNodeStyle,
-  kindLabel,
-  nodeDims,
-} from '../index';
+import { computeNetworkDomainLayout, getNodeStyle, NETWORK_DOMAIN_TILE } from '../index';
 import GraphRoot from './GraphRoot';
 import { KindGlyph } from './icons';
 
@@ -18,20 +13,20 @@ type Props = {
   onSelectNode?: (nodeId: string | null) => void;
   /** 双击主机卡：进入这台主机的进程/服务视图。 */
   onOpenHost?: (hostObjectId: string) => void;
-  /** 点子网框标题：进入这个网段的焦点视图。 */
+  /** 点子网标题：进入这个网段的焦点视图。 */
   onOpenNetwork?: (segmentObjectId: string) => void;
 };
 
-const MARGIN = 32;
+const MARGIN = 24;
 
 /**
- * VPC 网络/设备图：外层 VPC 框、内层子网框、主机卡、EIP 引脚。
+ * VPC 网络/设备图：VPC 框 → 子网泳道 → 主机小图标块。
  *
- * 这是一个**独立的包含式视图**，不走 cytoscape 的力导/网格版式 —— 网络结构本身就是
- * 嵌套的，用框表达归属比用边更直接：子网框套在 VPC 框里，主机卡落在子网框里，
- * EIP 用虚线连到它绑定的主机。
- *
- * 仍然复用内核的领域类型与 `computeNetworkDomainLayout`：坐标算法只写一遍。
+ * 借鉴云厂商资源图（AWS VPC Resource Map / Azure Network Watcher）：
+ * - 容器只表达归属，一个 VPC 框 + 每子网一条泳道；
+ * - 主机是 96px 图标块（图标 / 名字 / 私网 IP / 公网 IP），不是数据卡；
+ * - 进程数、agentd 等明细留给点击后的主机视图，不往图里塞；
+ * - 没有主机的子网默认折叠成一行摘要，避免空框把画布撑长。
  */
 export default function NetworkDomainDiagram({
   graph,
@@ -42,35 +37,67 @@ export default function NetworkDomainDiagram({
   onOpenHost,
   onOpenNetwork,
 }: Props) {
-  const layout = useMemo(() => computeNetworkDomainLayout(graph), [graph]);
+  // 空子网默认折叠；展开后重算版式。
+  const [showEmpty, setShowEmpty] = useState(false);
+  // 换 VPC 时回到「折叠空子网」的默认态；同一 VPC 的 60s 刷新不重置。
+  const domainId = useMemo(
+    () => graph.nodes.find((node) => node.objectKind === 'NetworkDomain')?.id ?? null,
+    [graph.nodes],
+  );
+  useEffect(() => setShowEmpty(false), [domainId]);
+  const layout = useMemo(
+    () => computeNetworkDomainLayout(graph, { hideEmptySegments: !showEmpty }),
+    [graph, showEmpty],
+  );
   const nodesById = useMemo(
     () => new Map(graph.nodes.map((node) => [node.id, node])),
     [graph],
   );
 
+  // 多网卡主机卡片上要显示**它所在那条泳道的 IP**，不是随便取第一条网卡地址。
   const hostEndpoint = useMemo(() => {
-    const map = new Map<string, { ipAddr?: string; ifaceName?: string }>();
+    const assigned = layout?.segmentByHost ?? {};
+    const map = new Map<string, string>();
     for (const edge of graph.edges) {
       if (edge.edgeKind !== 'host_network_assoc') continue;
-      if (map.has(edge.source)) continue;
       const ipAddr = edge.properties?.ipAddr;
-      const ifaceName = edge.properties?.ifaceName;
-      map.set(edge.source, {
-        ipAddr: typeof ipAddr === 'string' ? ipAddr : undefined,
-        ifaceName: typeof ifaceName === 'string' ? ifaceName : undefined,
-      });
+      if (typeof ipAddr !== 'string' || !ipAddr) continue;
+      const current = map.get(edge.source);
+      if (!current || assigned[edge.source] === edge.target) {
+        map.set(edge.source, ipAddr);
+      }
+    }
+    return map;
+  }, [graph.edges, layout]);
+
+  // 多网卡主机：卡片上标「×N 网段」，不再画满屏穿框虚线。
+  const nicCount = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const edge of graph.edges) {
+      if (edge.edgeKind !== 'host_network_assoc') continue;
+      map.set(edge.source, (map.get(edge.source) ?? 0) + 1);
     }
     return map;
   }, [graph.edges]);
 
-  const eipHost = useMemo(() => {
-    const map = new Map<string, string>();
+  // 主机 → 绑在它上面的 EIP，直接作为卡片里的一行。
+  const hostEips = useMemo(() => {
+    const eipNodes = new Map(
+      graph.nodes
+        .filter((node) => node.objectKind === 'ElasticIp')
+        .map((node) => [node.id, node]),
+    );
+    const map = new Map<string, HostProcessTopologyNode[]>();
     for (const edge of graph.edges) {
       if (edge.edgeKind !== 'eip_host_assoc') continue;
-      if (!map.has(edge.source)) map.set(edge.source, edge.target);
+      const eip = eipNodes.get(edge.source);
+      if (!eip) continue;
+      const list = map.get(edge.target) ?? [];
+      list.push(eip);
+      map.set(edge.target, list);
     }
     return map;
-  }, [graph.edges]);
+  }, [graph]);
 
   if (!layout) {
     return (
@@ -82,10 +109,10 @@ export default function NetworkDomainDiagram({
     );
   }
 
-  const { positions, containers } = layout;
-  const segmentCount = containers.filter((box) => box.objectKind === 'NetworkSegment').length;
+  const { positions, containers, emptySegments } = layout;
+  // 域名标题报**总子网数**：折叠的空子网也算，下面的摘要只说明其中多少个没展开。
+  const totalSegments = graph.nodes.filter((node) => node.objectKind === 'NetworkSegment').length;
 
-  // 画布尺寸按容器外沿算：容器坐标是左上角，节点坐标是中心点。
   const minX = Math.min(...containers.map((box) => box.x));
   const minY = Math.min(...containers.map((box) => box.y));
   const maxX = Math.max(...containers.map((box) => box.x + box.width));
@@ -95,260 +122,168 @@ export default function NetworkDomainDiagram({
   const width = maxX - minX + MARGIN * 2;
   const height = maxY - minY + MARGIN * 2;
 
-  const cardAt = (node: HostProcessTopologyNode): CSSProperties | null => {
-    const point = positions[node.id];
-    if (!point) return null;
-    const dims = nodeDims(node.objectKind);
-    return {
-      left: point.x - dims.width / 2 + offsetX,
-      top: point.y - dims.height / 2 + offsetY,
-      width: dims.width,
-      height: dims.height,
-    };
-  };
-
-  // 多网卡主机只被摆进一个子网框；其余的归属用一条穿框虚线补上，
-  // 否则「这台机还接在另一个子网」在图上完全看不出来。
-  const crossLinks = graph.edges
-    .filter((edge) => edge.edgeKind === 'host_network_assoc')
-    .map((edge) => {
-      const assigned = layout.segmentByHost[edge.source];
-      if (!assigned || assigned === edge.target) return null;
-      const from = positions[edge.source];
-      const to = positions[edge.target];
-      if (!from || !to) return null;
-      return {
-        id: `cross:${edge.id}`,
-        x1: from.x + offsetX,
-        y1: from.y + offsetY,
-        x2: to.x + offsetX,
-        y2: to.y + offsetY,
-      };
-    })
-    .filter((item): item is { id: string; x1: number; y1: number; x2: number; y2: number } =>
-      Boolean(item),
-    );
-
-  const links = [...eipHost.entries()]
-    .map(([eipId, hostId]) => {
-      const from = positions[eipId];
-      const to = positions[hostId];
-      if (!from || !to) return null;
-      return {
-        id: `${eipId}->${hostId}`,
-        x1: from.x + offsetX,
-        y1: from.y + offsetY,
-        x2: to.x + offsetX,
-        y2: to.y + offsetY,
-      };
-    })
-    .filter((item): item is { id: string; x1: number; y1: number; x2: number; y2: number } =>
-      Boolean(item),
-    );
-
   return (
     <GraphRoot theme={theme} className={className}>
       <div className="atlas-canvas h-full min-h-0 flex-1 overflow-auto p-4">
-        <div className="relative" style={{ width, height, minWidth: width }}>
-          <svg className="pointer-events-none absolute inset-0" width={width} height={height}>
-            {crossLinks.map((link) => (
-              <line
-                key={link.id}
-                x1={link.x1}
-                y1={link.y1}
-                x2={link.x2}
-                y2={link.y2}
-                stroke="var(--node-network-stroke)"
-                strokeWidth={1}
-                strokeDasharray="2 4"
-                opacity={0.5}
-              />
-            ))}
-            {links.map((link) => (
-              <line
-                key={link.id}
-                x1={link.x1}
-                y1={link.y1}
-                x2={link.x2}
-                y2={link.y2}
-                stroke="var(--node-eip-stroke)"
-                strokeWidth={1.5}
-                strokeDasharray="5 5"
-                opacity={0.8}
-              />
-            ))}
-          </svg>
-
-          {containers.map((box) => {
-            const node = nodesById.get(box.id);
-            const style = getNodeStyle(box.objectKind);
-            const isDomain = box.objectKind === 'NetworkDomain';
-            return (
-              <div
-                key={box.id}
-                className="absolute rounded-2xl"
-                style={{
-                  left: box.x + offsetX,
-                  top: box.y + offsetY,
-                  width: box.width,
-                  height: box.height,
-                  border: `${isDomain ? 2 : 1}px ${isDomain ? 'dashed' : 'solid'} ${style.stroke}`,
-                  background: `color-mix(in srgb, ${style.fill} ${isDomain ? 35 : 55}%, transparent)`,
-                }}
-              >
-                <div
-                  className="absolute left-3 top-2 flex items-center gap-2 text-[11px]"
-                  style={{ color: style.accent }}
-                >
-                  <span style={{ background: style.fill, color: style.stroke }} className="rounded p-0.5">
-                    <KindGlyph kind={box.objectKind} className="size-3.5" />
-                  </span>
-                  {isDomain ? (
-                    <span className="font-semibold">
-                      {box.label}
-                      <span className="ml-2 font-normal text-ink-mute">
-                        {segmentCount} 子网 · {box.hostCount} 台主机
-                      </span>
-                    </span>
-                  ) : node && onOpenNetwork ? (
-                    <button
-                      type="button"
-                      className="font-semibold underline-offset-2 hover:underline"
-                      onClick={() => onOpenNetwork(node.objectId)}
-                    >
-                      {box.label}
-                      <span className="ml-2 font-normal text-ink-mute">{box.hostCount} 台</span>
-                    </button>
-                  ) : (
-                    <span className="font-semibold">
-                      {box.label}
-                      <span className="ml-2 font-normal text-ink-mute">{box.hostCount} 台</span>
-                    </span>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-
-          {graph.nodes.map((node) => {
-            if (node.objectKind !== 'HostInventory' && node.objectKind !== 'ElasticIp') {
-              return null;
-            }
-            const position = cardAt(node);
-            if (!position) return null;
-            const style = getNodeStyle(node.objectKind);
-            const selected = selectedNodeId === node.id;
-            const isHost = node.objectKind === 'HostInventory';
-            const selectable = Boolean(onSelectNode);
-            // 没有选中回调、也不是能打开的主机时，卡片不该长成一个点了没反应的按钮。
-            const interactive = selectable || (isHost && Boolean(onOpenHost));
-            const cardClass =
-              'absolute flex flex-col overflow-hidden rounded-xl border bg-surface text-left';
-            const cardStyle: CSSProperties = {
-              ...position,
-              borderColor: selected ? 'var(--color-brand)' : 'var(--card-border)',
-              boxShadow: selected
-                ? '0 0 0 2px color-mix(in srgb, var(--color-brand) 45%, transparent)'
-                : 'var(--card-shadow)',
-            };
-            const body = (
-              <>
-                <span
-                  className="flex items-center gap-2 px-3 pt-3"
-                  style={{ color: style.accent }}
-                >
-                  <span
-                    className="rounded p-1"
-                    style={{ background: style.fill, color: style.stroke }}
-                  >
-                    <KindGlyph kind={node.objectKind} className="size-4" />
-                  </span>
-                  <span className="text-[10px] uppercase tracking-wide">
-                    {kindLabel(node.objectKind)}
-                  </span>
-                </span>
-                {isHost ? (
-                  <HostCardBody node={node} endpoint={hostEndpoint.get(node.id)} />
-                ) : (
-                  <ElasticIpCardBody node={node} />
-                )}
-              </>
-            );
-
-            if (!interactive) {
+        <div className="flex flex-col gap-3" style={{ width: 'max-content', maxWidth: '100%' }}>
+          <div className="relative" style={{ width, height }}>
+            {containers.map((box) => {
+              const node = nodesById.get(box.id);
+              const style = getNodeStyle(box.objectKind);
+              const isDomain = box.objectKind === 'NetworkDomain';
+              const isUnassigned = box.id === 'network-domain:unassigned';
+              const cidr =
+                typeof node?.properties.cidr === 'string' ? node.properties.cidr : undefined;
               return (
-                <div key={node.id} className={cardClass} style={cardStyle}>
+                <div
+                  key={box.id}
+                  className="absolute rounded-xl"
+                  style={{
+                    left: box.x + offsetX,
+                    top: box.y + offsetY,
+                    width: box.width,
+                    height: box.height,
+                    border: `${isDomain ? 2 : 1}px ${isDomain ? 'dashed' : 'solid'} ${style.stroke}`,
+                    background: `color-mix(in srgb, ${style.fill} ${isDomain ? 30 : 45}%, transparent)`,
+                  }}
+                >
+                  <div
+                    className="absolute left-3 top-1.5 flex items-center gap-2 text-[11px]"
+                    style={{ color: style.accent }}
+                  >
+                    <span
+                      style={{ background: style.fill, color: style.stroke }}
+                      className="rounded p-0.5"
+                    >
+                      <KindGlyph kind={box.objectKind} className="size-3.5" />
+                    </span>
+                    {isDomain ? (
+                      <span className="font-semibold">
+                        {box.label}
+                        <span className="ml-2 font-normal text-ink-mute">
+                          {totalSegments} 子网 · {box.hostCount} 台主机
+                        </span>
+                      </span>
+                    ) : isUnassigned || !node || !onOpenNetwork ? (
+                      <span className="font-semibold">
+                        {box.label}
+                        <span className="ml-2 font-normal text-ink-mute">
+                          {cidr ? `${cidr} · ` : ''}
+                          {box.hostCount} 台
+                        </span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="font-semibold underline-offset-2 hover:underline"
+                        onClick={() => onOpenNetwork(node.objectId)}
+                      >
+                        {box.label}
+                        <span className="ml-2 font-normal text-ink-mute">
+                          {cidr ? `${cidr} · ` : ''}
+                          {box.hostCount} 台
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            {graph.nodes.map((node) => {
+              if (node.objectKind !== 'HostInventory') return null;
+              const point = positions[node.id];
+              if (!point) return null;
+              const selected = selectedNodeId === node.id;
+              const address = hostEndpoint.get(node.id) ?? String(node.properties.ipAddr ?? '');
+              const eips = hostEips.get(node.id) ?? [];
+              const nics = nicCount.get(node.id) ?? 0;
+              const style = getNodeStyle(node.objectKind);
+              const cardStyle: CSSProperties = {
+                left: point.x - NETWORK_DOMAIN_TILE.width / 2 + offsetX,
+                top: point.y - NETWORK_DOMAIN_TILE.height / 2 + offsetY,
+                width: NETWORK_DOMAIN_TILE.width,
+                height: NETWORK_DOMAIN_TILE.height,
+                borderColor: selected ? 'var(--color-brand)' : 'var(--card-border)',
+                boxShadow: selected
+                  ? '0 0 0 2px color-mix(in srgb, var(--color-brand) 45%, transparent)'
+                  : 'var(--card-shadow)',
+              };
+              const body = (
+                <>
+                  <span className="flex min-w-0 items-center gap-1">
+                    <span
+                      className="shrink-0 rounded p-0.5"
+                      style={{ background: style.fill, color: style.stroke }}
+                    >
+                      <KindGlyph kind={node.objectKind} className="size-3" />
+                    </span>
+                    <span className="truncate text-[11px] font-semibold text-ink" title={node.label}>
+                      {node.label}
+                    </span>
+                  </span>
+                  <span className="truncate font-mono text-[10px] text-ink-mute">
+                    {address || '未上报地址'}
+                  </span>
+                  {eips.length > 0 ? (
+                    <span
+                      className="truncate text-[10px]"
+                      style={{ color: 'var(--node-eip-accent)' }}
+                      title={eips.map((eip) => eip.label).join(', ')}
+                    >
+                      EIP {eips[0].label}
+                      {eips.length > 1 ? ` +${eips.length - 1}` : ''}
+                    </span>
+                  ) : null}
+                  {nics > 1 ? (
+                    <span className="text-[9px] text-ink-faint">×{nics} 网段</span>
+                  ) : null}
+                </>
+              );
+
+              // 只要调用方能选中或能打开，就不该把卡片画成不可点的 div。
+              if (onSelectNode || onOpenHost) {
+                return (
+                  <button
+                    key={node.id}
+                    type="button"
+                    className="absolute flex flex-col overflow-hidden rounded-lg border bg-surface p-1.5 text-left"
+                    style={cardStyle}
+                    onClick={() => onSelectNode?.(node.id)}
+                    onDoubleClick={onOpenHost ? () => onOpenHost(node.objectId) : undefined}
+                  >
+                    {body}
+                  </button>
+                );
+              }
+              return (
+                <div
+                  key={node.id}
+                  className="absolute flex flex-col overflow-hidden rounded-lg border bg-surface p-1.5 text-left"
+                  style={cardStyle}
+                >
                   {body}
                 </div>
               );
-            }
+            })}
+          </div>
 
-            return (
+          {emptySegments.length > 0 ? (
+            <div className="flex items-center gap-2 text-[11px] text-ink-faint" style={{ maxWidth: width }}>
               <button
-                key={node.id}
                 type="button"
-                className={cardClass}
-                style={cardStyle}
-                onClick={() => {
-                  if (selectable) onSelectNode?.(node.id);
-                  else if (isHost) onOpenHost?.(node.objectId);
-                }}
-                onDoubleClick={
-                  selectable && isHost && onOpenHost
-                    ? () => onOpenHost(node.objectId)
-                    : undefined
-                }
+                className="shrink-0 rounded border px-1.5 py-0.5 hover:border-line-strong"
+                onClick={() => setShowEmpty((value) => !value)}
               >
-                {body}
+                {showEmpty ? '收起' : '展开'} {emptySegments.length} 个空子网
               </button>
-            );
-          })}
+              <span className="truncate">
+                {emptySegments.map((segment) => segment.cidr ?? segment.label).join(' · ')}
+              </span>
+            </div>
+          ) : null}
         </div>
       </div>
     </GraphRoot>
-  );
-}
-
-function HostCardBody({
-  node,
-  endpoint,
-}: {
-  node: HostProcessTopologyNode;
-  endpoint?: { ipAddr?: string; ifaceName?: string };
-}) {
-  const processCount = Number(node.properties.processCount ?? 0);
-  const agentd = node.properties.agentd === true;
-  const address = endpoint?.ipAddr ?? String(node.properties.ipAddr ?? '');
-  return (
-    <span className="flex min-h-0 flex-1 flex-col px-3 pb-3 pt-1">
-      <span className="truncate text-[13px] font-semibold text-ink">{node.label}</span>
-      <span className="truncate text-[10px] text-ink-mute">
-        {address || '未上报地址'}
-        {endpoint?.ifaceName ? ` · ${endpoint.ifaceName}` : ''}
-      </span>
-      <span className="mt-auto flex items-center gap-2 text-[10px] text-ink-faint">
-        <span>{processCount} 进程</span>
-        <span
-          aria-hidden
-          className="inline-block size-1.5 rounded-full"
-          style={{ background: agentd ? 'var(--color-ok)' : 'var(--color-ink-faint)' }}
-        />
-        <span>{agentd ? 'agentd' : '无 agent'}</span>
-      </span>
-    </span>
-  );
-}
-
-function ElasticIpCardBody({ node }: { node: HostProcessTopologyNode }) {
-  const status = String(node.properties.status ?? 'unknown');
-  const statusLabel = status === 'bound' ? '已绑定' : status === 'unbound' ? '闲置' : '状态未知';
-  return (
-    <span className="flex flex-col px-3 pb-2 pt-0.5">
-      <span className="truncate font-mono text-[12px] text-ink">{node.label}</span>
-      <span className="truncate text-[10px] text-ink-faint">
-        {statusLabel}
-        {node.properties.bandwidthMbps ? ` · ${node.properties.bandwidthMbps} Mbps` : ''}
-      </span>
-    </span>
   );
 }
