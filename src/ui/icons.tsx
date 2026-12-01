@@ -40,6 +40,27 @@ export function NetworkGlyph({ className }: IconProps) {
   );
 }
 
+/** VPC：一个虚线边框住里面的一小块 —— 「地址空间里放子网」的样子。 */
+export function VpcGlyph({ className }: IconProps) {
+  return (
+    <Stroke className={className}>
+      <rect x="2.8" y="4.2" width="18.4" height="15.6" rx="3" strokeDasharray="3.2 2.4" />
+      <rect x="7.6" y="9.2" width="8.8" height="5.6" rx="1.6" />
+    </Stroke>
+  );
+}
+
+/** 弹性公网 IP：地球 + 经纬线，与「网段」的三点连线区分开。 */
+export function GlobeGlyph({ className }: IconProps) {
+  return (
+    <Stroke className={className}>
+      <circle cx="12" cy="12" r="8.6" />
+      <path d="M3.4 12h17.2" />
+      <ellipse cx="12" cy="12" rx="3.9" ry="8.6" />
+    </Stroke>
+  );
+}
+
 export function LayersGlyph({ className }: IconProps) {
   return (
     <Stroke className={className}>
@@ -110,6 +131,10 @@ export function KindGlyph({ kind, className }: { kind: NodeKind; className?: str
       return <HostGlyph className={className} />;
     case 'NetworkSegment':
       return <NetworkGlyph className={className} />;
+    case 'NetworkDomain':
+      return <VpcGlyph className={className} />;
+    case 'ElasticIp':
+      return <GlobeGlyph className={className} />;
     case 'ProcessSummary':
       return <LayersGlyph className={className} />;
     case 'ProcessGroup':

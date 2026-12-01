@@ -4,6 +4,20 @@
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.8.2] - 2026-12-01
+
+### Changed
+
+- 网络图主机块从 112×88 改为 **160×76**：`DEV-INT-WarpAxis-02` 这类主机名不再被截成
+  `DEV-INT-...`，同一子网里几台机分得出来。
+- 主机卡上的公网 IP 从「一行淡字」改成带地球图标的玫瑰色胶囊（底色 / 描边 / 字色都取
+  `--node-eip-stroke`），一眼能看出这台机有对外入口。
+
+### Fixed
+
+- `KindGlyph` 缺 `NetworkDomain` / `ElasticIp` 分支，VPC 框与公网 IP 都掉进默认的 CPU 图标；
+  新增 `VpcGlyph`（虚线框住内框）与 `GlobeGlyph`（地球 + 经纬线）。
+
 ## [0.8.1] - 2026-12-01
 
 ### Changed

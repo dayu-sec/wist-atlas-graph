@@ -227,12 +227,21 @@ export default function NetworkDomainDiagram({
                   </span>
                   {eips.length > 0 ? (
                     <span
-                      className="truncate text-[10px]"
-                      style={{ color: 'var(--node-eip-accent)' }}
+                      className="flex min-w-0 items-center gap-1 rounded border px-1 py-px text-[10px] font-semibold"
+                      style={{
+                        color: 'var(--node-eip-accent)',
+                        // 公网入口是这张图里唯一「对外」的东西：底色、描边、字色三层都取 rose，
+                        // 淡底 + 亮框保证在 160px 的小卡里也能一眼看到，而不是像一行普通 IP。
+                        background: 'color-mix(in srgb, var(--node-eip-stroke) 38%, transparent)',
+                        borderColor: 'color-mix(in srgb, var(--node-eip-stroke) 90%, transparent)',
+                      }}
                       title={eips.map((eip) => eip.label).join(', ')}
                     >
-                      EIP {eips[0].label}
-                      {eips.length > 1 ? ` +${eips.length - 1}` : ''}
+                      <KindGlyph kind="ElasticIp" className="size-2.5 shrink-0" />
+                      <span className="truncate">
+                        {eips[0].label}
+                        {eips.length > 1 ? ` +${eips.length - 1}` : ''}
+                      </span>
                     </span>
                   ) : null}
                   {nics > 1 ? (

@@ -8,7 +8,9 @@ import type { GraphPoint } from './focus-layout';
  * 容器只表达归属，节点只放「图标 + 名字 + 地址」，进程/服务明细放侧栏。
  * 一张 320×176 的数据卡套进子网框里，三层内边距叠起来就是大片空白。
  */
-export const NETWORK_DOMAIN_TILE = { width: 112, height: 88 } as const;
+// 160 宽是为了让 `DEV-INT-WarpAxis-02` 这类主机名能显示全；112 会把它们全截成
+// `DEV-INT-...`，同子网几台机就分不出来了。
+export const NETWORK_DOMAIN_TILE = { width: 160, height: 76 } as const;
 
 const TILE_GAP = 10;
 const SEGMENT_HEADER = 28;
