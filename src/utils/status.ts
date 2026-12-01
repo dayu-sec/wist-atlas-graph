@@ -44,6 +44,14 @@ export function resolveNodeStatus(node: HostProcessTopologyNode, options: Option
       return freshnessStatus(options.scannedAt);
     case 'NetworkSegment':
       return { tone: 'ok', label: '已关联' };
+    case 'NetworkDomain':
+      return { tone: 'ok', label: '地址空间' };
+    case 'ElasticIp': {
+      const status = String(node.properties.status ?? '');
+      if (status === 'unbound') return { tone: 'warn', label: '未绑定' };
+      if (status === 'bound') return { tone: 'ok', label: '已绑定' };
+      return { tone: 'unknown', label: '状态未知' };
+    }
     case 'ProcessRuntime': {
       const state = String(node.properties.state ?? '');
       return state && state !== '-'

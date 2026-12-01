@@ -20,7 +20,9 @@ export type NodeStyle = {
  */
 export const NODE_STYLES: Record<NodeKind, NodeStyle> = {
   HostInventory: { fill: 'var(--node-host-fill)', stroke: 'var(--node-host-stroke)', accent: 'var(--node-host-accent)', label: '主机' },
+  NetworkDomain: { fill: 'var(--node-domain-fill)', stroke: 'var(--node-domain-stroke)', accent: 'var(--node-domain-accent)', label: 'VPC' },
   NetworkSegment: { fill: 'var(--node-network-fill)', stroke: 'var(--node-network-stroke)', accent: 'var(--node-network-accent)', label: '网段' },
+  ElasticIp: { fill: 'var(--node-eip-fill)', stroke: 'var(--node-eip-stroke)', accent: 'var(--node-eip-accent)', label: '公网 IP' },
   ProcessSummary: { fill: 'var(--node-summary-fill)', stroke: 'var(--node-summary-stroke)', accent: 'var(--node-summary-accent)', label: '进程汇总' },
   ProcessGroup: { fill: 'var(--node-group-fill)', stroke: 'var(--node-group-stroke)', accent: 'var(--node-group-accent)', label: '进程分组' },
   ProcessRuntime: { fill: 'var(--node-process-fill)', stroke: 'var(--node-process-stroke)', accent: 'var(--node-process-accent)', label: '进程' },

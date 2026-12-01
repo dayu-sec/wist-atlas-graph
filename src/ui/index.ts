@@ -7,6 +7,7 @@ export { default as GraphRoot } from './GraphRoot';
 export { default as TopologyView } from './TopologyView';
 export { default as TopologyCanvasView } from './TopologyCanvasView';
 export { default as TopologyCanvas } from './TopologyCanvas';
+export { default as NetworkDomainDiagram } from './NetworkDomainDiagram';
 export { default as NodeCard } from './NodeCard';
 export { default as NodeDetailPanel } from './NodeDetailPanel';
 export { default as CanvasToolbar } from './CanvasToolbar';

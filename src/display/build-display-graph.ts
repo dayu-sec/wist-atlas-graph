@@ -36,6 +36,11 @@ export function buildDisplayGraph(
 ): HostProcessTopologyGraph | null {
   if (!source) return null;
 
+  // VPC 网络图是包含式视图（VPC → 子网 → 主机 → EIP），有自己的版式
+  // `computeNetworkDomainLayout`。主机 TopN / 展开 / 「共享网段」筛选在这里都不适用，
+  // 硬套会把 VPC 框和 EIP 节点静默删光 —— 原样返回，交给专用视图。
+  if (source.nodes.some((node) => node.objectKind === 'NetworkDomain')) return source;
+
   // 服务焦点图（服务 → 实例 → 进程 → 主机）没有进程树可顺，
   // 跟着主机视图那套走会把实例和监听进程全过滤掉，只剩「主机 — 服务」一条边。
   const serviceFocus = findServiceFocus(source);

@@ -9,7 +9,10 @@ import type { NodeKind } from '../types/domain';
  */
 export const NODE_DIMS: Record<NodeKind, { width: number; height: number }> = {
   HostInventory: { width: 320, height: 176 },
+  // VPC（地址空间）常作为容器框，尺寸只用于把它画成标题条。
+  NetworkDomain: { width: 280, height: 72 },
   NetworkSegment: { width: 256, height: 64 },
+  ElasticIp: { width: 200, height: 52 },
   ProcessSummary: { width: 320, height: 272 },
   ProcessGroup: { width: 224, height: 60 },
   ProcessRuntime: { width: 176, height: 44 },
@@ -29,7 +32,9 @@ export const CARD_RADIUS = 12;
 /** 对象类型的中文名。图例、详情面板、卡片角标共用一份，避免三处各写一份。 */
 export const KIND_LABELS: Record<NodeKind, string> = {
   HostInventory: '主机',
+  NetworkDomain: 'VPC',
   NetworkSegment: '网段',
+  ElasticIp: '公网 IP',
   ProcessSummary: '运行时',
   ProcessGroup: '进程分组',
   ProcessRuntime: '进程',

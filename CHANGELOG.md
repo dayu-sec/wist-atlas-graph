@@ -4,6 +4,24 @@
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.8.0] - 2026-12-01
+
+### Added
+
+- **VPC 网络/设备图版式** `computeNetworkDomainLayout`：外层 VPC 框、内层子网框、主机卡网格、
+  EIP 出口列。多网卡主机固定落进按 label 排序最靠前的子网，并暴露 `segmentByHost`，
+  让调用方把其余归属画成「穿框线」。
+- **包含式组件** `NetworkDomainDiagram`，走独立子入口
+  `@dayu-sec/wist-atlas-graph/network-domain`（不经过 `/ui`，避免把 cytoscape 带进宿主主包）：
+  双击主机进进程/服务视图，点子网标题进网段视图。
+- 节点类型 `NetworkDomain` / `ElasticIp`，边类型 `network_domain_assoc` / `eip_host_assoc`。
+
+### Changed
+
+- `resolveNodeStatus` 补齐新类型口径：VPC =「地址空间」，EIP 按绑定状态给「已绑定 / 未绑定」。
+- `buildDisplayGraph` 遇到含 `NetworkDomain` 的图原样返回，不再按主机总览把 VPC 框与 EIP 删空。
+- 网格列数按 `count` 与宽高比双重夹取，极端视口下不再铺出空列。
+
 ## [0.7.0] - 2026-11-13
 
 ### Added

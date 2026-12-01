@@ -10,7 +10,9 @@ export type LayerKind = 'resource' | 'governance';
 // ---- Node kind (V1: only 3 object types) ----
 export type NodeKind =
   | 'HostInventory'
+  | 'NetworkDomain'
   | 'NetworkSegment'
+  | 'ElasticIp'
   | 'ProcessRuntime'
   | 'ProcessSummary'
   | 'ProcessGroup'
@@ -21,6 +23,8 @@ export type NodeKind =
 
 // ---- Edge kind (V1: only 2 relation types) ----
 export type EdgeKind =
+  | 'network_domain_assoc'
+  | 'eip_host_assoc'
   | 'host_network_assoc'
   | 'host_process_assoc'
   | 'host_service_assoc'
@@ -32,7 +36,7 @@ export type EdgeKind =
 
 // ---- Layer → NodeKind mapping ----
 export const LAYER_NODE_KINDS: Record<LayerKind, readonly NodeKind[]> = {
-  resource:   ['HostInventory', 'NetworkSegment', 'ProcessRuntime', 'ProcessSummary', 'ProcessGroup', 'ServiceEntity', 'ServiceInstance', 'ContainerRuntime'],
+  resource:   ['HostInventory', 'NetworkDomain', 'NetworkSegment', 'ElasticIp', 'ProcessRuntime', 'ProcessSummary', 'ProcessGroup', 'ServiceEntity', 'ServiceInstance', 'ContainerRuntime'],
   governance: ['Subject'],
 };
 
