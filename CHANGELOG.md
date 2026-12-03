@@ -4,6 +4,21 @@
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.8.3] - 2026-12-03
+
+### Fixed
+
+- **主机状态按每台机自己的观测判定**：以前 `resolveNodeStatus` 拿整张图的
+  `generatedAt` / `queryTime`（永远是「现在」）当主机的状态依据，结果 30 台主机
+  即使只装了 13 个 agentd 也全部显示「在线」。现在读节点自己的
+  `observationState` / `lastInventoryAt`：
+  - 有 agentd 且最近有上报 → 在线；
+  - 有 agentd 但上报断了 → 静默 / 无心跳；
+  - 没有 agentd（只有云采集）→ **无 Agent**，不再声称在线；
+  - 已退役 → 已退役。
+- 卡片上的「盘点于」改用这台机自己的 `lastInventoryAt`，不再是整张图的生成时间。
+- 多主机总览时不再每张卡都标「本机」。
+
 ## [0.8.2] - 2026-12-01
 
 ### Changed

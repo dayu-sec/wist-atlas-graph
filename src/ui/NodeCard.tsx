@@ -30,6 +30,8 @@ type Props = {
   node: HostProcessTopologyNode;
   hint?: GraphNodeHint;
   hostStats?: HostStats;
+  /** 多主机总览：这时每张卡都是「资产列表里的一台」，不是当前聚焦的「本机」。 */
+  overview?: boolean;
   selected: boolean;
   focused: boolean;
   dimmed: boolean;
@@ -52,6 +54,7 @@ export default function NodeCard({
   node,
   hint,
   hostStats,
+  overview = false,
   selected,
   focused,
   dimmed,
@@ -103,6 +106,7 @@ export default function NodeCard({
         node={node}
         hint={hint}
         hostStats={hostStats}
+        overview={overview}
         expanded={expanded}
         status={status}
         telemetry={telemetry}
@@ -117,17 +121,29 @@ function CardBody({
   node,
   hint,
   hostStats,
+  overview,
   expanded,
   status,
   telemetry,
   focused,
   onExpand,
-}: Pick<Props, 'node' | 'hint' | 'hostStats' | 'expanded' | 'status' | 'telemetry' | 'focused'> & {
+}: Pick<
+  Props,
+  'node' | 'hint' | 'hostStats' | 'overview' | 'expanded' | 'status' | 'telemetry' | 'focused'
+> & {
   onExpand?: () => void;
 }) {
   switch (node.objectKind) {
     case 'HostInventory':
-      return <HostCard node={node} stats={hostStats} status={status} telemetry={telemetry} />;
+      return (
+        <HostCard
+          node={node}
+          stats={hostStats}
+          overview={overview}
+          status={status}
+          telemetry={telemetry}
+        />
+      );
     case 'NetworkSegment':
       return <NetworkCard node={node} hint={hint} status={status} telemetry={telemetry} />;
     case 'ProcessSummary':
@@ -209,18 +225,25 @@ function MicroLabel({ children }: { children: React.ReactNode }) {
 function HostCard({
   node,
   stats,
+  overview = false,
   status,
   telemetry,
 }: {
   node: HostProcessTopologyNode;
   stats?: HostStats;
+  overview?: boolean;
   status: NodeStatus;
   telemetry?: NodeTelemetry;
 }) {
   const os = [node.properties.osName, node.properties.osVersion].filter(Boolean).join(' ');
   const arch =
     stats?.arch ?? (typeof node.properties.arch === 'string' ? node.properties.arch : '');
-  // 网段视图里没有「当前主机」的聚合可借，规模数据挂在节点上；两者取有值的那个。
+  // 「最近一次观测」优先用**这台机自己的** `lastInventoryAt`；
+  // `stats.scannedAt` 是整张图的生成时间（单主机时才有），只能当兵底。
+  const observedAt =
+    typeof node.properties.lastInventoryAt === 'string'
+      ? node.properties.lastInventoryAt
+      : (stats?.scannedAt ?? null);
   const segments = stats?.segments ?? optionalNumber(node.properties, 'segmentCount');
   const processes = stats?.processes ?? optionalNumber(node.properties, 'processCount');
 
@@ -239,9 +262,11 @@ function HostCard({
             <h3 className="truncate text-[14px] font-semibold leading-5 tracking-[-0.01em] text-ink" title={node.label}>
               {node.label}
             </h3>
-            <span className="shrink-0 rounded-[5px] bg-subtle px-1.5 py-0.5 text-[9.5px] font-medium leading-none text-ink-soft">
-              本机
-            </span>
+            {overview ? null : (
+              <span className="shrink-0 rounded-[5px] bg-subtle px-1.5 py-0.5 text-[9.5px] font-medium leading-none text-ink-soft">
+                本机
+              </span>
+            )}
             {node.properties.agentd === true ? (
               <AgentdBadge node={node} />
             ) : null}
@@ -253,8 +278,8 @@ function HostCard({
           <p className="mt-1.5 flex items-center gap-1.5 text-[9.5px] leading-3 text-ink-mute">
             <StatusDot tone={status.tone} label={status.label} />
             <span>{status.label}</span>
-            {stats?.scannedAt ? (
-              <span className="text-ink-faint">· 盘点于 {formatRelative(stats.scannedAt)}</span>
+            {observedAt ? (
+              <span className="text-ink-faint">· 盘点于 {formatRelative(observedAt)}</span>
             ) : null}
           </p>
         </div>

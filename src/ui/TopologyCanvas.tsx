@@ -788,6 +788,7 @@ export default function TopologyCanvas({
               <NodeCard
                 node={node}
                 hint={hints.get(node.id)}
+                overview={overview}
                 hostStats={
                   node.objectKind === 'HostInventory'
                     ? (hostStats ??

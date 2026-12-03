@@ -28,8 +28,38 @@ type Options = {
 };
 
 /**
+ * 主机状态由**这台机自己的观测证据**决定，不是整张图的生成时间。
+ *
+ * 以前这里直接用 `scannedAt`（`hostTopology.generatedAt` / `metadata.queryTime`），
+ * 那是**查询时刻**，永远新鲜：30 台主机里只装了 13 个 agentd，也会全部显示「在线」。
+ *
+ * 正确口径：
+ * - 有 agentd：看它自己的 `lastInventoryAt` / `observationState`（心跳新近度）；
+ * - 没有 agentd：云 API 采到了资产，只能说明「有这条资产」，不能声称「在线」；
+ * - 已退役（`stale`）：不删除但也不再当作在线对象。
+ */
+function hostStatus(node: HostProcessTopologyNode, fallbackScannedAt?: string | null): NodeStatus {
+  if (node.properties.stale === true) return { tone: 'unknown', label: '已退役' };
+
+  // 「有没有 agentd」和「多久没上报」是两个正交维度：没有 agent 的机器
+  // 云采集再新也不等于在线。
+  if (node.properties.agentd !== true) return { tone: 'unknown', label: '无 Agent' };
+
+  const observation = String(node.properties.observationState ?? '');
+  if (observation === 'live') return { tone: 'ok', label: '在线' };
+  if (observation === 'quiet') return { tone: 'warn', label: '静默' };
+  if (observation === 'silent') return { tone: 'warn', label: '无心跳' };
+
+  // 老后端没下发分级：至少用这台机自己的 `lastInventoryAt`，别再退回全局时间。
+  const lastSeen =
+    typeof node.properties.lastInventoryAt === 'string' ? node.properties.lastInventoryAt : null;
+  return freshnessStatus(lastSeen ?? fallbackScannedAt);
+}
+
+/**
  * 节点状态优先取遥测；没有遥测时退回「资产事实」：
- * 主机看盘点新鲜度、网段看关联关系、进程看 state。没有数据就是 unknown，不硬编健康。
+ * 主机看**自己的**观测新鲜度与 agent 证据、网段看关联关系、进程看 state。
+ * 没有数据就是 unknown，不硬编健康。
  */
 export function resolveNodeStatus(node: HostProcessTopologyNode, options: Options): NodeStatus {
   const sampled = options.telemetry?.nodes[node.id];
@@ -39,7 +69,7 @@ export function resolveNodeStatus(node: HostProcessTopologyNode, options: Option
 
   switch (node.objectKind) {
     case 'HostInventory':
-      return freshnessStatus(options.scannedAt);
+      return hostStatus(node, options.scannedAt);
     case 'ProcessSummary':
       return freshnessStatus(options.scannedAt);
     case 'NetworkSegment':
