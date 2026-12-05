@@ -113,6 +113,53 @@ test('VPC 版式：多个域各自成框，子网按归属边分家', () => {
   assert.ok(inside(second, layout.positions['host:2']));
 });
 
+test('VPC 版式：泳道多时在一个 VPC 内部也分列，不拉成一条长条', () => {
+  // 现场形状：`default` 兜底域 12 条「一条泳道一台机」。单列会把 VPC 框拉成 1700px 高，
+  // 整张图只能缩到看不清。
+  const nodes: HostProcessTopologyNode[] = [node('domain:1', 'NetworkDomain', { cidr: '10.0.0.0/16' })];
+  const edges: HostProcessTopologyEdge[] = [];
+  for (let index = 0; index < 12; index += 1) {
+    const segmentId = `seg:${index}`;
+    const hostId = `host:${index}`;
+    nodes.push(
+      node(segmentId, 'NetworkSegment', { cidr: `10.0.${index}.0/24` }),
+      node(hostId, 'HostInventory'),
+    );
+    edges.push(
+      edge(segmentId, 'domain:1', 'network_domain_assoc'),
+      edge(hostId, segmentId, 'host_network_assoc'),
+    );
+  }
+
+  const layout = computeNetworkDomainLayout(graph(nodes, edges));
+  assert.ok(layout);
+  const domainBox = layout.containers.find((box) => box.objectKind === 'NetworkDomain');
+  assert.ok(domainBox);
+
+  const segmentBoxes = layout.containers.filter((box) => box.objectKind === 'NetworkSegment');
+  assert.equal(segmentBoxes.length, 12);
+
+  // 多列：至少两条泳道的 x 不同，且分段有重叠（说明是并排而不是上下堆）。
+  const xs = new Set(segmentBoxes.map((box) => Math.round(box.x)));
+  assert.ok(xs.size > 1, '12 条泳道应该分成多列');
+  const topRow = Math.max(...segmentBoxes.map((box) => box.y));
+  assert.ok(
+    segmentBoxes.filter((box) => box.y < topRow).length > 1,
+    '同一高度上应该有多条泳道',
+  );
+
+  // 分列后 VPC 框变宽而不是变得很高（12 行单列 = 12 × ~140）。
+  assert.ok(domainBox.width > 600, `VPC 框应该变宽：${domainBox.width}`);
+  assert.ok(domainBox.height < 1000, `VPC 框不应该拉成长条：${domainBox.height}`);
+
+  // 每台机仍然在自己的泳道里。
+  for (let index = 0; index < 12; index += 1) {
+    const segmentBox = segmentBoxes.find((box) => box.id === `seg:${index}`);
+    assert.ok(segmentBox);
+    assert.ok(inside(segmentBox, layout.positions[`host:${index}`]), `host:${index} 跑出泳道`);
+  }
+});
+
 test('VPC 版式：域多时按列装箱，不排成一条长条', () => {
   const nodes: HostProcessTopologyNode[] = [];
   const edges: HostProcessTopologyEdge[] = [];

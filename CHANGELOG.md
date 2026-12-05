@@ -4,6 +4,15 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.8.7] - 2026-12-05
+
+### Fixed
+
+- **宽图不再把右侧的 VPC 藏在横向滚动区外**：`NetworkDomainDiagram` 现在按容器宽度
+  等比缩小（只缩不放，`scale ≤ 1`）。现场 5 个域的画布 1620px 宽、容器约 1000px，
+  以前展开后只看得见第一列，用户会以为少了几个域；现在一屏放得下。
+- 窄于容器时画布水平居中（以前是左对齐，右边空空）。
+
 ## [0.8.6] - 2026-12-05
 
 ### Fixed

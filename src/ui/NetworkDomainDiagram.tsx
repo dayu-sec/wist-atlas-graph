@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { HostProcessTopologyGraph, HostProcessTopologyNode, Theme } from '../index';
 import { computeNetworkDomainLayout, getNodeStyle, NETWORK_DOMAIN_TILE } from '../index';
@@ -145,159 +145,191 @@ export default function NetworkDomainDiagram({
   const width = maxX - minX + MARGIN * 2;
   const height = maxY - minY + MARGIN * 2;
 
+  // 画布比容器宽时按比例缩到刚好放下。
+  //
+  // 全视角把多个 VPC 并成一排后很容易超宽，而横向滚动会把右侧整列 VPC 藏在外面 ——
+  // 用户看到的是「少了几个域」。只缩不放（scale ≤ 1）：单 VPC 图保持原尺寸。
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const [scale, setScale] = useState(1);
+  useEffect(() => {
+    const element = hostRef.current;
+    if (!element) return;
+    const update = () => {
+      // 减掉容器的左右 padding（`p-4`）。
+      const available = element.clientWidth - 32;
+      if (available <= 0) return;
+      setScale(Math.min(1, available / width));
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [width]);
+
   return (
     <GraphRoot theme={theme} className={className}>
-      <div className="atlas-canvas h-full min-h-0 flex-1 overflow-auto p-4">
-        <div className="flex flex-col gap-3" style={{ width: 'max-content', maxWidth: '100%' }}>
-          <div className="relative" style={{ width, height }}>
-            {containers.map((box) => {
-              const node = nodesById.get(box.id);
-              const style = getNodeStyle(box.objectKind);
-              const isDomain = box.objectKind === 'NetworkDomain';
-              const isUnassigned = box.id === 'network-domain:unassigned';
-              const cidr =
-                typeof node?.properties.cidr === 'string' ? node.properties.cidr : undefined;
-              return (
-                <div
-                  key={box.id}
-                  className="absolute rounded-xl"
-                  style={{
-                    left: box.x + offsetX,
-                    top: box.y + offsetY,
-                    width: box.width,
-                    height: box.height,
-                    border: `${isDomain ? 2 : 1}px ${isDomain ? 'dashed' : 'solid'} ${style.stroke}`,
-                    background: `color-mix(in srgb, ${style.fill} ${isDomain ? 30 : 45}%, transparent)`,
-                  }}
-                >
-                  <div
-                    className="absolute left-3 top-1.5 flex items-center gap-2 text-[11px]"
-                    style={{ color: style.accent }}
-                  >
-                    <span
-                      style={{ background: style.fill, color: style.stroke }}
-                      className="rounded p-0.5"
-                    >
-                      <KindGlyph kind={box.objectKind} className="size-3.5" />
-                    </span>
-                    {isDomain ? (
-                      <span className="font-semibold">
-                        {box.label}
-                        <span className="ml-2 font-normal text-ink-mute">
-                          {segmentCountByDomain.get(box.id) ?? 0} 子网 · {box.hostCount} 台主机
-                        </span>
-                      </span>
-                    ) : isUnassigned || !node || !onOpenNetwork ? (
-                      <span className="font-semibold">
-                        {box.label}
-                        <span className="ml-2 font-normal text-ink-mute">
-                          {cidr && cidr !== box.label ? `${cidr} · ` : ''}
-                          {box.hostCount} 台
-                        </span>
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        className="font-semibold underline-offset-2 hover:underline"
-                        onClick={() => onOpenNetwork(node.objectId)}
-                      >
-                        {box.label}
-                        <span className="ml-2 font-normal text-ink-mute">
-                          {cidr && cidr !== box.label ? `${cidr} · ` : ''}
-                          {box.hostCount} 台
-                        </span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-
-            {graph.nodes.map((node) => {
-              if (node.objectKind !== 'HostInventory') return null;
-              const point = positions[node.id];
-              if (!point) return null;
-              const selected = selectedNodeId === node.id;
-              const address = hostEndpoint.get(node.id) ?? String(node.properties.ipAddr ?? '');
-              const eips = hostEips.get(node.id) ?? [];
-              const nics = nicCount.get(node.id) ?? 0;
-              const style = getNodeStyle(node.objectKind);
-              const cardStyle: CSSProperties = {
-                left: point.x - NETWORK_DOMAIN_TILE.width / 2 + offsetX,
-                top: point.y - NETWORK_DOMAIN_TILE.height / 2 + offsetY,
-                width: NETWORK_DOMAIN_TILE.width,
-                height: NETWORK_DOMAIN_TILE.height,
-                borderColor: selected ? 'var(--color-brand)' : 'var(--card-border)',
-                boxShadow: selected
-                  ? '0 0 0 2px color-mix(in srgb, var(--color-brand) 45%, transparent)'
-                  : 'var(--card-shadow)',
-              };
-              const body = (
-                <>
-                  <span className="flex min-w-0 items-center gap-1">
-                    <span
-                      className="shrink-0 rounded p-0.5"
-                      style={{ background: style.fill, color: style.stroke }}
-                    >
-                      <KindGlyph kind={node.objectKind} className="size-3" />
-                    </span>
-                    <span className="truncate text-[11px] font-semibold text-ink" title={node.label}>
-                      {node.label}
-                    </span>
-                  </span>
-                  <span className="truncate font-mono text-[10px] text-ink-mute">
-                    {address || '未上报地址'}
-                  </span>
-                  {eips.length > 0 ? (
-                    <span
-                      className="flex min-w-0 items-center gap-1 rounded border px-1 py-px text-[10px] font-semibold"
-                      style={{
-                        color: 'var(--node-eip-accent)',
-                        // 公网入口是这张图里唯一「对外」的东西：底色、描边、字色三层都取 rose，
-                        // 淡底 + 亮框保证在 160px 的小卡里也能一眼看到，而不是像一行普通 IP。
-                        background: 'color-mix(in srgb, var(--node-eip-stroke) 38%, transparent)',
-                        borderColor: 'color-mix(in srgb, var(--node-eip-stroke) 90%, transparent)',
-                      }}
-                      title={eips.map((eip) => eip.label).join(', ')}
-                    >
-                      <KindGlyph kind="ElasticIp" className="size-2.5 shrink-0" />
-                      <span className="truncate">
-                        {eips[0].label}
-                        {eips.length > 1 ? ` +${eips.length - 1}` : ''}
-                      </span>
-                    </span>
-                  ) : null}
-                  {nics > 1 ? (
-                    <span className="text-[9px] text-ink-faint">×{nics} 网段</span>
-                  ) : null}
-                </>
-              );
-
-              // 只要调用方能选中或能打开，就不该把卡片画成不可点的 div。
-              if (onSelectNode || onOpenHost) {
+      <div ref={hostRef} className="atlas-canvas h-full min-h-0 flex-1 overflow-auto p-4">
+        <div className="flex flex-col gap-3">
+          <div className="mx-auto" style={{ width: width * scale, height: height * scale }}>
+            <div
+              className="relative"
+              style={{
+                width,
+                height,
+                transform: `scale(${scale})`,
+                transformOrigin: 'top left',
+              }}
+            >
+              {containers.map((box) => {
+                const node = nodesById.get(box.id);
+                const style = getNodeStyle(box.objectKind);
+                const isDomain = box.objectKind === 'NetworkDomain';
+                const isUnassigned = box.id === 'network-domain:unassigned';
+                const cidr =
+                  typeof node?.properties.cidr === 'string' ? node.properties.cidr : undefined;
                 return (
-                  <button
+                  <div
+                    key={box.id}
+                    className="absolute rounded-xl"
+                    style={{
+                      left: box.x + offsetX,
+                      top: box.y + offsetY,
+                      width: box.width,
+                      height: box.height,
+                      border: `${isDomain ? 2 : 1}px ${isDomain ? 'dashed' : 'solid'} ${style.stroke}`,
+                      background: `color-mix(in srgb, ${style.fill} ${isDomain ? 30 : 45}%, transparent)`,
+                    }}
+                  >
+                    <div
+                      className="absolute left-3 top-1.5 flex items-center gap-2 text-[11px]"
+                      style={{ color: style.accent }}
+                    >
+                      <span
+                        style={{ background: style.fill, color: style.stroke }}
+                        className="rounded p-0.5"
+                      >
+                        <KindGlyph kind={box.objectKind} className="size-3.5" />
+                      </span>
+                      {isDomain ? (
+                        <span className="font-semibold">
+                          {box.label}
+                          <span className="ml-2 font-normal text-ink-mute">
+                            {segmentCountByDomain.get(box.id) ?? 0} 子网 · {box.hostCount} 台主机
+                          </span>
+                        </span>
+                      ) : isUnassigned || !node || !onOpenNetwork ? (
+                        <span className="font-semibold">
+                          {box.label}
+                          <span className="ml-2 font-normal text-ink-mute">
+                            {cidr && cidr !== box.label ? `${cidr} · ` : ''}
+                            {box.hostCount} 台
+                          </span>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="font-semibold underline-offset-2 hover:underline"
+                          onClick={() => onOpenNetwork(node.objectId)}
+                        >
+                          {box.label}
+                          <span className="ml-2 font-normal text-ink-mute">
+                            {cidr && cidr !== box.label ? `${cidr} · ` : ''}
+                            {box.hostCount} 台
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {graph.nodes.map((node) => {
+                if (node.objectKind !== 'HostInventory') return null;
+                const point = positions[node.id];
+                if (!point) return null;
+                const selected = selectedNodeId === node.id;
+                const address = hostEndpoint.get(node.id) ?? String(node.properties.ipAddr ?? '');
+                const eips = hostEips.get(node.id) ?? [];
+                const nics = nicCount.get(node.id) ?? 0;
+                const style = getNodeStyle(node.objectKind);
+                const cardStyle: CSSProperties = {
+                  left: point.x - NETWORK_DOMAIN_TILE.width / 2 + offsetX,
+                  top: point.y - NETWORK_DOMAIN_TILE.height / 2 + offsetY,
+                  width: NETWORK_DOMAIN_TILE.width,
+                  height: NETWORK_DOMAIN_TILE.height,
+                  borderColor: selected ? 'var(--color-brand)' : 'var(--card-border)',
+                  boxShadow: selected
+                    ? '0 0 0 2px color-mix(in srgb, var(--color-brand) 45%, transparent)'
+                    : 'var(--card-shadow)',
+                };
+                const body = (
+                  <>
+                    <span className="flex min-w-0 items-center gap-1">
+                      <span
+                        className="shrink-0 rounded p-0.5"
+                        style={{ background: style.fill, color: style.stroke }}
+                      >
+                        <KindGlyph kind={node.objectKind} className="size-3" />
+                      </span>
+                      <span className="truncate text-[11px] font-semibold text-ink" title={node.label}>
+                        {node.label}
+                      </span>
+                    </span>
+                    <span className="truncate font-mono text-[10px] text-ink-mute">
+                      {address || '未上报地址'}
+                    </span>
+                    {eips.length > 0 ? (
+                      <span
+                        className="flex min-w-0 items-center gap-1 rounded border px-1 py-px text-[10px] font-semibold"
+                        style={{
+                          color: 'var(--node-eip-accent)',
+                          // 公网入口是这张图里唯一「对外」的东西：底色、描边、字色三层都取 rose，
+                          // 淡底 + 亮框保证在 160px 的小卡里也能一眼看到，而不是像一行普通 IP。
+                          background: 'color-mix(in srgb, var(--node-eip-stroke) 38%, transparent)',
+                          borderColor: 'color-mix(in srgb, var(--node-eip-stroke) 90%, transparent)',
+                        }}
+                        title={eips.map((eip) => eip.label).join(', ')}
+                      >
+                        <KindGlyph kind="ElasticIp" className="size-2.5 shrink-0" />
+                        <span className="truncate">
+                          {eips[0].label}
+                          {eips.length > 1 ? ` +${eips.length - 1}` : ''}
+                        </span>
+                      </span>
+                    ) : null}
+                    {nics > 1 ? (
+                      <span className="text-[9px] text-ink-faint">×{nics} 网段</span>
+                    ) : null}
+                  </>
+                );
+
+                // 只要调用方能选中或能打开，就不该把卡片画成不可点的 div。
+                if (onSelectNode || onOpenHost) {
+                  return (
+                    <button
+                      key={node.id}
+                      type="button"
+                      className="absolute flex flex-col overflow-hidden rounded-lg border bg-surface p-1.5 text-left"
+                      style={cardStyle}
+                      onClick={() => onSelectNode?.(node.id)}
+                      onDoubleClick={onOpenHost ? () => onOpenHost(node.objectId) : undefined}
+                    >
+                      {body}
+                    </button>
+                  );
+                }
+                return (
+                  <div
                     key={node.id}
-                    type="button"
                     className="absolute flex flex-col overflow-hidden rounded-lg border bg-surface p-1.5 text-left"
                     style={cardStyle}
-                    onClick={() => onSelectNode?.(node.id)}
-                    onDoubleClick={onOpenHost ? () => onOpenHost(node.objectId) : undefined}
                   >
                     {body}
-                  </button>
+                  </div>
                 );
-              }
-              return (
-                <div
-                  key={node.id}
-                  className="absolute flex flex-col overflow-hidden rounded-lg border bg-surface p-1.5 text-left"
-                  style={cardStyle}
-                >
-                  {body}
-                </div>
-              );
-            })}
+              })}
+            </div>
           </div>
 
           {emptySegments.length > 0 ? (
