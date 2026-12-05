@@ -113,6 +113,43 @@ test('VPC 版式：多个域各自成框，子网按归属边分家', () => {
   assert.ok(inside(second, layout.positions['host:2']));
 });
 
+test('VPC 版式：域多时按列装箱，不排成一条长条', () => {
+  const nodes: HostProcessTopologyNode[] = [];
+  const edges: HostProcessTopologyEdge[] = [];
+  for (let index = 0; index < 8; index += 1) {
+    const domainId = `domain:${index}`;
+    const segmentId = `seg:${index}`;
+    const hostId = `host:${index}`;
+    nodes.push(
+      node(domainId, 'NetworkDomain', { cidr: `10.${index}.0.0/16` }),
+      node(segmentId, 'NetworkSegment', { cidr: `10.${index}.1.0/24` }),
+      node(hostId, 'HostInventory'),
+    );
+    edges.push(
+      edge(segmentId, domainId, 'network_domain_assoc'),
+      edge(hostId, segmentId, 'host_network_assoc'),
+    );
+  }
+
+  const layout = computeNetworkDomainLayout(graph(nodes, edges));
+  assert.ok(layout);
+  const domains = layout.containers.filter((box) => box.objectKind === 'NetworkDomain');
+  assert.equal(domains.length, 8);
+
+  // 第一列盒子有负 x（居中后），整张图比单个 VPC 宽才说明真的分列了。
+  const widest = Math.max(...domains.map((box) => box.width));
+  const canvasWidth =
+    Math.max(...domains.map((box) => box.x + box.width)) -
+    Math.min(...domains.map((box) => box.x));
+  assert.ok(canvasWidth > widest * 1.5, `画布应该分成多列（${canvasWidth} vs ${widest}）`);
+
+  // 每台机仍然落在某个 VPC 框里。
+  for (let index = 0; index < 8; index += 1) {
+    const point = layout.positions[`host:${index}`];
+    assert.ok(domains.some((box) => inside(box, point)), `host:${index} 落在图外`);
+  }
+});
+
 test('VPC 版式：子网泳道包住主机块，整体以原点居中', () => {
   const layout = computeNetworkDomainLayout(baseGraph());
   assert.ok(layout);

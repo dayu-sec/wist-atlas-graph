@@ -19,8 +19,14 @@ const SEGMENT_MIN_WIDTH = 320;
 const SEGMENT_GAP = 14;
 const DOMAIN_HEADER = 36;
 const DOMAIN_PAD = 20;
-/** 多 VPC 图里两个 VPC 框之间的间距。 */
+/** 多 VPC 图里两个 VPC 框之间的间距（同列纵向）。 */
 const DOMAIN_GAP = 24;
+/** 多列排布时两列之间的间距。 */
+const DOMAIN_COLUMN_GAP = 28;
+/** 目标画布宽高比：接近常见视口，不用缩得很小就能一眼看完。 */
+const DOMAIN_TARGET_ASPECT = 1.6;
+/** 泳道装箱的目标比例：单个 VPC 内部也尽量不拉成长条。 */
+const ROW_TARGET_ASPECT = 1.4;
 const MAX_TILE_COLUMNS = 6;
 const TILE_TARGET_ASPECT = 1.6;
 
@@ -135,7 +141,8 @@ function planRow(id: string, label: string, hosts: HostProcessTopologyNode[]): R
  * 没有子网归属的主机会进入一个「未归属子网」伪泳道，不丢节点。
  *
  * **多 VPC**：一张图里可以有多个 `NetworkDomain`（全视角）。子网靠
- * `network_domain_assoc` 边归属到各自的 VPC，每个 VPC 一块，自上而下叠放；
+ * `network_domain_assoc` 边归属到各自的 VPC，每个 VPC 一块，按列装到画布上
+ * （单列会变成一条又高又窄的带子，整张图被迫缩得看不清）；
  * 单 VPC 的图可以不带这类边 —— 那时整张图的子网都算它的（保持旧行为）。
  */
 export function computeNetworkDomainLayout(
@@ -202,8 +209,8 @@ export function computeNetworkDomainLayout(
     else orphanHosts.push(host);
   }
 
-  // 每个 VPC 一块，自上而下叠放：横排会把「VPC → 子网 → 主机」的从属关系
-  // 在扫读时切断，也得为宽度不同的 VPC 预留同样高的空框。
+  // 每个 VPC 一块。**按列装箱**而不是单列往下排：单列会变成一条又高又窄的带子，
+  // 屏幕上大半宽度空着，整张图被迫缩到看不清（现场 5 个域、12+3+3+2+1 台机就是这样）。
   const blocks = domains.map((domain, index) =>
     layoutDomainBlock({
       domain,
@@ -219,19 +226,27 @@ export function computeNetworkDomainLayout(
   const positions: Record<string, GraphPoint> = {};
   const containers: NetworkContainerBox[] = [];
   const emptySegments: EmptySegment[] = [];
-  const width = Math.max(...blocks.map((block) => block.width));
-  let cursorY = 0;
-  for (const block of blocks) {
-    // 宽度不同的 VPC 居中叠放：左对齐会让整张图像被切了一刀。
-    const dx = (width - block.width) / 2;
-    for (const [id, point] of Object.entries(block.positions)) {
-      positions[id] = { x: point.x + dx, y: point.y + cursorY };
+  const columns = packDomainColumns(blocks);
+  const columnWidths = columns.map((column) =>
+    Math.max(...column.map((block) => block.width)),
+  );
+  let cursorX = 0;
+  for (const [index, column] of columns.entries()) {
+    // 列宽取本列最宽的那块，窄的框在列内居中：左对齐会让整张图看上去被切了一刀。
+    const columnWidth = columnWidths[index];
+    let cursorY = 0;
+    for (const block of column) {
+      const dx = cursorX + (columnWidth - block.width) / 2;
+      for (const [id, point] of Object.entries(block.positions)) {
+        positions[id] = { x: point.x + dx, y: point.y + cursorY };
+      }
+      for (const box of block.containers) {
+        containers.push({ ...box, x: box.x + dx, y: box.y + cursorY });
+      }
+      emptySegments.push(...block.emptySegments);
+      cursorY += block.height + DOMAIN_GAP;
     }
-    for (const box of block.containers) {
-      containers.push({ ...box, x: box.x + dx, y: box.y + cursorY });
-    }
-    emptySegments.push(...block.emptySegments);
-    cursorY += block.height + DOMAIN_GAP;
+    cursorX += columnWidth + DOMAIN_COLUMN_GAP;
   }
 
   // 与其它版式一致：以整张图的包围盒中心为 (0,0)。
@@ -265,6 +280,59 @@ type DomainBlock = {
   containers: NetworkContainerBox[];
   emptySegments: EmptySegment[];
 };
+
+/**
+ * 把 VPC 块装进若干列，返回**最接近目标宽高比**的那种装法。
+ *
+ * 一个域的时候直接一列，与旧版式完全一致；宽的域（子网多、每行主机多）会自动阻止
+ * 分列 —— 两列各放一个 1000px 宽的框，总宽反而超出屏幕。
+ */
+function packDomainColumns(blocks: DomainBlock[]): DomainBlock[][] {
+  return packColumns(blocks, DOMAIN_GAP, DOMAIN_COLUMN_GAP, DOMAIN_TARGET_ASPECT, 4);
+}
+
+/**
+ * 按列装箱：每块放进当前最矮的一列，再按「列数 → 画布宽高比」挑最接近目标的那种。
+ *
+ * 列宽不统一（VPC 框有宽有窄、泳道也不一样长），所以不能按行对齐 —— 逐列堆叠、
+ * 每列内部居中，既保住顺序也不留大洞。只试到 `maxColumns`，再多就成横条了。
+ */
+function packColumns<T extends { width: number; height: number }>(
+  items: T[],
+  gap: number,
+  columnGap: number,
+  targetAspect: number,
+  maxColumns: number,
+): T[][] {
+  if (items.length <= 1) return [items];
+
+  let best = [items];
+  let bestScore = Number.POSITIVE_INFINITY;
+  for (let count = 1; count <= Math.min(items.length, maxColumns); count += 1) {
+    const buckets: T[][] = Array.from({ length: count }, () => []);
+    const heights = new Array<number>(count).fill(0);
+    for (const item of items) {
+      let target = 0;
+      for (let index = 1; index < count; index += 1) {
+        if (heights[index] < heights[target]) target = index;
+      }
+      buckets[target].push(item);
+      heights[target] += item.height + gap;
+    }
+    const filled = buckets.filter((bucket) => bucket.length > 0);
+    const widths = filled.map((bucket) => Math.max(...bucket.map((item) => item.width)));
+    const columnWidth =
+      widths.reduce((sum, width) => sum + width, 0) + columnGap * (filled.length - 1);
+    const columnHeight = Math.max(...heights);
+    // 用对数距离：宽扁和窄高同样「偏」，不会被某一侧的数目级带偏。
+    const score = Math.abs(Math.log(columnWidth / columnHeight / targetAspect));
+    if (score < bestScore) {
+      bestScore = score;
+      best = filled;
+    }
+  }
+  return best;
+}
 
 /** 一个 VPC 框：外层框 + 子网泳道 + 主机图标块，坐标以框左上角为原点。 */
 function layoutDomainBlock({
@@ -304,40 +372,55 @@ function layoutDomainBlock({
   }
 
   const contentTop = DOMAIN_HEADER + DOMAIN_PAD;
-  const maxRowWidth = rows.reduce((max, row) => Math.max(max, row.width), 0);
-  const width = Math.max(SEGMENT_MIN_WIDTH + DOMAIN_PAD * 2, maxRowWidth + DOMAIN_PAD * 2);
-
-  let cursorY = contentTop;
-  for (const row of rows) {
-    cursorY += row.height + SEGMENT_GAP;
-  }
-  const rowsHeight = rows.length > 0 ? cursorY - SEGMENT_GAP - contentTop : 0;
+  // 泳道也装箱：`default` 兜底域常有十几个「一条泳道一台机」，单列会把 VPC 框拉成
+  // 1700px 高的长条，整张图只能缩到看不清。只有两条泳道时仍然是一列。
+  const rowColumns = packColumns(rows, SEGMENT_GAP, SEGMENT_GAP, ROW_TARGET_ASPECT, 3);
+  const columnWidths = rowColumns.map((column) =>
+    Math.max(...column.map((row) => row.width)),
+  );
+  const rowsWidth =
+    columnWidths.length > 0
+      ? columnWidths.reduce((sum, width) => sum + width, 0) +
+        SEGMENT_GAP * (columnWidths.length - 1)
+      : 0;
+  const width = Math.max(SEGMENT_MIN_WIDTH + DOMAIN_PAD * 2, rowsWidth + DOMAIN_PAD * 2);
+  const rowsHeight = Math.max(
+    0,
+    ...rowColumns.map(
+      (column) =>
+        column.reduce((sum, row) => sum + row.height + SEGMENT_GAP, 0) - SEGMENT_GAP,
+    ),
+  );
   const height = contentTop + rowsHeight + DOMAIN_PAD;
 
   const positions: Record<string, GraphPoint> = {};
   const containers: NetworkContainerBox[] = [];
 
-  cursorY = contentTop;
-  for (const row of rows) {
-    const boxX = DOMAIN_PAD;
-    const boxY = cursorY;
-    cursorY += row.height + SEGMENT_GAP;
+  let cursorX = DOMAIN_PAD;
+  for (const [columnIndex, column] of rowColumns.entries()) {
+    let cursorY = contentTop;
+    for (const row of column) {
+      const boxX = cursorX;
+      const boxY = cursorY;
+      cursorY += row.height + SEGMENT_GAP;
 
-    containers.push({
-      id: row.id,
-      objectKind: row.objectKind,
-      label: row.label,
-      x: boxX,
-      y: boxY,
-      width: row.width,
-      height: row.height,
-      hostCount: row.hosts.length,
-    });
-    positions[row.id] = { x: boxX + row.width / 2, y: boxY + row.height / 2 };
+      containers.push({
+        id: row.id,
+        objectKind: row.objectKind,
+        label: row.label,
+        x: boxX,
+        y: boxY,
+        width: row.width,
+        height: row.height,
+        hostCount: row.hosts.length,
+      });
+      positions[row.id] = { x: boxX + row.width / 2, y: boxY + row.height / 2 };
 
-    for (const [nodeId, point] of row.positions) {
-      positions[nodeId] = { x: boxX + point.x, y: boxY + point.y };
+      for (const [nodeId, point] of row.positions) {
+        positions[nodeId] = { x: boxX + point.x, y: boxY + point.y };
+      }
     }
+    cursorX += columnWidths[columnIndex] + SEGMENT_GAP;
   }
 
   containers.unshift({

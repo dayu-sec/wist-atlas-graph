@@ -191,7 +191,7 @@ export default function NetworkDomainDiagram({
                       <span className="font-semibold">
                         {box.label}
                         <span className="ml-2 font-normal text-ink-mute">
-                          {cidr ? `${cidr} · ` : ''}
+                          {cidr && cidr !== box.label ? `${cidr} · ` : ''}
                           {box.hostCount} 台
                         </span>
                       </span>
@@ -203,7 +203,7 @@ export default function NetworkDomainDiagram({
                       >
                         {box.label}
                         <span className="ml-2 font-normal text-ink-mute">
-                          {cidr ? `${cidr} · ` : ''}
+                          {cidr && cidr !== box.label ? `${cidr} · ` : ''}
                           {box.hostCount} 台
                         </span>
                       </button>
