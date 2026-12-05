@@ -231,6 +231,8 @@ export type AppState = {
   processFilter: 'all' | 'user' | 'system';
   /** 网段归属过滤：全部 / 共享网段 / 本机内部（回环、链路本地、虚拟网桥）。 */
   networkFilter: 'all' | 'shared' | 'host';
+  /** Agent 归属过滤：全部 / 只看装了 agentd 的主机 / 只看没装的主机。 */
+  agentFilter: 'all' | 'agent' | 'none';
 };
 
 export type AppAction =
@@ -246,7 +248,8 @@ export type AppAction =
   | { type: 'TOGGLE_LAYER'; layer: LayerKind }
   | { type: 'SET_SEARCH'; query: string }
   | { type: 'SET_PROCESS_FILTER'; filter: 'all' | 'user' | 'system' }
-  | { type: 'SET_NETWORK_FILTER'; filter: 'all' | 'shared' | 'host' };
+  | { type: 'SET_NETWORK_FILTER'; filter: 'all' | 'shared' | 'host' }
+  | { type: 'SET_AGENT_FILTER'; filter: 'all' | 'agent' | 'none' };
 
 // ---- Cytoscape element data extensions ----
 export type CyNodeData = {

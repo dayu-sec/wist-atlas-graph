@@ -17,6 +17,12 @@ type Props = {
   showNetworkFilter?: boolean;
   networkFilter?: 'all' | 'shared' | 'host';
   onNetworkFilterChange?: (filter: 'all' | 'shared' | 'host') => void;
+  /** Agent 归属过滤（只有资产总览才有意义）。 */
+  showAgentFilter?: boolean;
+  agentFilter?: 'all' | 'agent' | 'none';
+  /** 「有 / 无 agentd」的主机数：写进提示，也用来禁用 0 台的选项。 */
+  agentCounts?: { agent: number; none: number };
+  onAgentFilterChange?: (filter: 'all' | 'agent' | 'none') => void;
 };
 
 /**
@@ -38,6 +44,10 @@ export default function CanvasToolbar({
   showNetworkFilter = false,
   networkFilter = 'all',
   onNetworkFilterChange,
+  showAgentFilter = false,
+  agentFilter = 'all',
+  agentCounts = { agent: 0, none: 0 },
+  onAgentFilterChange,
 }: Props) {
   return (
     <div className="floating-bar pointer-events-auto flex h-10 items-center gap-0.5 rounded-[11px] px-1">
@@ -120,6 +130,30 @@ export default function CanvasToolbar({
           ]}
         />
       ) : null}
+
+      {showAgentFilter ? (
+        <FilterGroup
+          label="Agent"
+          value={agentFilter}
+          onChange={onAgentFilterChange}
+          options={[
+            { value: 'all', label: '全部', hint: '主机全显示' },
+            {
+              value: 'agent',
+              label: '有',
+              hint: `只看装了 agentd 的主机（${agentCounts.agent} 台）`,
+              // 0 台就不让选：选下去画布上会一台主机都不剩。
+              disabled: agentCounts.agent === 0,
+            },
+            {
+              value: 'none',
+              label: '无',
+              hint: `只看没装 agentd 的主机（${agentCounts.none} 台）`,
+              disabled: agentCounts.none === 0,
+            },
+          ]}
+        />
+      ) : null}
     </div>
   );
 }
@@ -133,7 +167,7 @@ function FilterGroup<T extends string>({
   label: string;
   value: T;
   onChange?: (value: T) => void;
-  options: readonly { value: T; label: string; hint: string }[];
+  options: readonly { value: T; label: string; hint: string; disabled?: boolean }[];
 }) {
   return (
     <>
@@ -152,7 +186,8 @@ function FilterGroup<T extends string>({
               data-active={active}
               title={option.hint}
               aria-pressed={active}
-              className={`flex h-7 items-center rounded-[7px] px-2 text-[11px] transition-colors ${
+              disabled={option.disabled}
+              className={`flex h-7 items-center rounded-[7px] px-2 text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
                 active ? 'bg-canvas text-ink-soft' : 'text-ink-faint hover:bg-canvas'
               }`}
             >

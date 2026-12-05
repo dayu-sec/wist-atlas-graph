@@ -6,6 +6,7 @@ import type {
   LoadedProcessGroupsState,
 } from '../index';
 import { getNodeStyle } from '../index';
+import { hasAgentd } from '../index';
 import { formatAddressFamily, parseTopPrograms } from '../index';
 import { basename, formatCount, formatRelative, truncate } from '../index';
 import { formatMbps, type NodeTelemetry } from '../index';
@@ -331,7 +332,7 @@ function HostDetail({
 
       <Section title="采集">
         <Field label="端侧">
-          {node.properties.agentd === true ? (
+          {hasAgentd(node) ? (
             <span>
               agentd
               {typeof node.properties.agentdHealth === 'string' ? (

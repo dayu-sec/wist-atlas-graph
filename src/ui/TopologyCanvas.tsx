@@ -14,7 +14,13 @@ import {
   type LaneAnnotation,
 } from '../index';
 import { nodeDims } from '../index';
-import { passesNetworkFilter, passesProcessFilter, resolveNodeStatus, type NodeStatus } from '../index';
+import {
+  passesAgentFilter,
+  passesNetworkFilter,
+  passesProcessFilter,
+  resolveNodeStatus,
+  type NodeStatus,
+} from '../index';
 import { networkScopeIds } from '../utils/network-scope';
 import type { TelemetryMap } from '../index';
 import NodeCard, { type GraphNodeHint, type HostStats } from './NodeCard';
@@ -34,6 +40,8 @@ type Props = {
   processFilter?: 'all' | 'user' | 'system';
   /** 网段归属过滤：本机内部（lo / 链路本地 / 虚拟网桥）可以单独看。 */
   networkFilter?: 'all' | 'shared' | 'host';
+  /** Agent 归属过滤：只看装了 / 没装 agentd 的主机。 */
+  agentFilter?: 'all' | 'agent' | 'none';
   /** 选中了一个共享网段：画布只留该网段 + 它的主机（null = 全景）。 */
   networkFocusId?: string | null;
   scannedAt?: string | null;
@@ -174,6 +182,7 @@ export default function TopologyCanvas({
   layerVisibility,
   processFilter = 'all',
   networkFilter = 'all',
+  agentFilter = 'all',
   networkFocusId = null,
   scannedAt,
   hostArch,
@@ -223,17 +232,46 @@ export default function TopologyCanvas({
     if (!graph) return null;
     // 选中共享网段时收窄到「该网段 + 它的主机」：用户问的是「这个网里有哪些机器」。
     const scope = networkScopeIds(graph, networkFocusId);
-    const nodes = graph.nodes.filter(
+    let nodes = graph.nodes.filter(
       (node) =>
         layerVisibility[node.layer] &&
         passesProcessFilter(node, processFilter) &&
         passesNetworkFilter(node, networkFilter, ifaceByNodeId.get(node.id)?.ifaceName) &&
+        passesAgentFilter(node, agentFilter) &&
         (!scope || scope.has(node.id)),
     );
+    // 按 agentd 过滤掉主机后，网段里可能一台可见主机都不剩。空泳道只会误导，
+    // 一起收掉；总览的「N 个网段」也跟着变成可见数量。
+    if (agentFilter !== 'all') {
+      const visibleIds = new Set(nodes.map((node) => node.id));
+      const visibleHosts = new Set(
+        nodes
+          .filter((node) => node.objectKind === 'HostInventory')
+          .map((node) => node.id),
+      );
+      const stillConnected = new Set<string>();
+      for (const edge of graph.edges) {
+        if (edge.edgeKind !== 'host_network_assoc') continue;
+        if (visibleHosts.has(edge.source) && visibleIds.has(edge.target)) {
+          stillConnected.add(edge.target);
+        }
+      }
+      nodes = nodes.filter(
+        (node) => node.objectKind !== 'NetworkSegment' || stillConnected.has(node.id),
+      );
+    }
     const ids = new Set(nodes.map((node) => node.id));
     const edges = graph.edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target));
     return { nodes, edges, metadata: graph.metadata } satisfies HostProcessTopologyGraph;
-  }, [graph, layerVisibility, processFilter, networkFilter, networkFocusId, ifaceByNodeId]);
+  }, [
+    graph,
+    layerVisibility,
+    processFilter,
+    networkFilter,
+    agentFilter,
+    networkFocusId,
+    ifaceByNodeId,
+  ]);
 
   /**
    * App 每次渲染（包括选中节点）都会重建 graph 对象。如果 effect 直接依赖它，

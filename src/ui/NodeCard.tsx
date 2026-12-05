@@ -8,6 +8,7 @@ import {
 } from '../index';
 import { ArrowRightIcon, KindGlyph, TerminalGlyph } from './icons';
 import { basename, formatCount, formatRelative } from '../index';
+import { hasAgentd } from '../index';
 import { formatMbps, type NodeTelemetry } from '../index';
 import type { NodeStatus } from '../index';
 import Sparkline from './Sparkline';
@@ -267,9 +268,7 @@ function HostCard({
                 本机
               </span>
             )}
-            {node.properties.agentd === true ? (
-              <AgentdBadge node={node} />
-            ) : null}
+            {hasAgentd(node) ? <AgentdBadge node={node} /> : null}
           </div>
           <p className="mt-1 truncate text-[11px] leading-4 text-ink-mute">
             {os || '系统信息未采集'}

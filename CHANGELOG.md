@@ -4,6 +4,17 @@
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.8.4] - 2026-12-03
+
+### Added
+
+- **资产总览新增 Agent 过滤**：画布工具条加一组「Agent」，可按主机**有没有 agentd**
+  收窄成「有 / 无」。判据与状态口径一致（`properties.agentd === true`，字段缺失算没有）。
+  选项提示里带主机数，0 台的那一项直接禁用（选下去画布会一台主机都不剩）；
+  过滤后一台可见主机都不剩的网段也一并收掉，泳道计数只算可见对象。
+- `hasAgentd()` 成为「有没有 agentd」的唯一判据：状态色、卡片角标、详情面板与上述过滤
+  共用，不再各自比较 `properties.agentd`。
+
 ## [0.8.3] - 2026-12-03
 
 ### Fixed

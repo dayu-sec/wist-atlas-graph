@@ -94,6 +94,7 @@ export default function TopologyCanvasView({ view, theme, className = '' }: Prop
           layerVisibility={view.layerVisibility}
           processFilter={view.processFilter}
           networkFilter={view.networkFilter}
+          agentFilter={view.isOverview ? view.agentFilter : 'all'}
           networkFocusId={view.networkFocus?.id ?? null}
           scannedAt={view.scannedAt}
           hostArch={view.hostTopology?.host.arch ?? null}
@@ -132,6 +133,14 @@ export default function TopologyCanvasView({ view, theme, className = '' }: Prop
             networkFilter={view.networkFilter}
             onNetworkFilterChange={(filter) => {
               view.setNetworkFilter(filter);
+              view.selectNode(null);
+            }}
+            showAgentFilter={view.isOverview}
+            agentFilter={view.agentFilter}
+            agentCounts={view.agentCounts}
+            onAgentFilterChange={(filter) => {
+              view.setAgentFilter(filter);
+              // 被过滤掉的主机不该继续占着详情卡。
               view.selectNode(null);
             }}
           />

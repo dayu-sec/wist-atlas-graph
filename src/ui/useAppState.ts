@@ -17,6 +17,7 @@ const initialState: AppState = {
   searchQuery: '',
   processFilter: 'all',
   networkFilter: 'all',
+  agentFilter: 'all',
 };
 
 function reducer(state: AppState, action: AppAction): AppState {
@@ -67,6 +68,8 @@ function reducer(state: AppState, action: AppAction): AppState {
       return { ...state, processFilter: action.filter };
     case 'SET_NETWORK_FILTER':
       return { ...state, networkFilter: action.filter };
+    case 'SET_AGENT_FILTER':
+      return { ...state, agentFilter: action.filter };
     default:
       return state;
   }

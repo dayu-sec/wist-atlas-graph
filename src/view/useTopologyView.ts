@@ -14,6 +14,7 @@ import {
 import { buildSearchIndex, countMatches } from '../utils/search';
 import { buildTelemetry } from '../utils/telemetry';
 import { classifyProcessName } from '../utils/process-kind';
+import { hasAgentd } from '../utils/agent-presence';
 import { networkScopeHostCount } from '../utils/network-scope';
 import { countHealth, freshnessStatus, resolveNodeStatus } from '../utils/status';
 import { loadFixture as loadLocalFixture } from '../api/client';
@@ -108,6 +109,11 @@ export type TopologyViewState = {
   layerVisibility: Record<LayerKind, boolean>;
   processFilter: 'all' | 'user' | 'system';
   networkFilter: 'all' | 'shared' | 'host';
+  agentFilter: 'all' | 'agent' | 'none';
+  /** 「有 / 无 agentd」的主机数：工具条显示用，也用来禁用 0 台的选项。 */
+  agentCounts: { agent: number; none: number };
+  /** 当前是不是「资产总览」（只有主机 + 共享网段）：只有这张图才有 Agent 过滤。 */
+  isOverview: boolean;
   /**
    * 当前「只看这个网段」的筛选：选中共享网段时设置，点空白 / Esc 清除。
    * `null` = 全景（不按网段收窄）。
@@ -154,6 +160,7 @@ export type TopologyViewState = {
   toggleLayer: (layer: LayerKind) => void;
   setProcessFilter: (filter: 'all' | 'user' | 'system') => void;
   setNetworkFilter: (filter: 'all' | 'shared' | 'host') => void;
+  setAgentFilter: (filter: 'all' | 'agent' | 'none') => void;
   clearNetworkFocus: () => void;
   /** 回到「全部主机（总览）」：清掉下钻 / 网段筛选。 */
   backToOverview: () => void;
@@ -174,6 +181,7 @@ export function useTopologyView(options: TopologyViewOptions): TopologyViewState
   const [state, dispatch] = useAppState({
     processFilter: readStoredFilter(PROCESS_FILTER_KEY, PROCESS_FILTERS),
     networkFilter: readStoredFilter(NETWORK_FILTER_KEY, NETWORK_FILTERS),
+    agentFilter: readStoredFilter(AGENT_FILTER_KEY, AGENT_FILTERS),
   });
 
   // 过滤是「我平时就想先看用户进程」这类偏好：记住它，下次进来不用再点。
@@ -184,6 +192,10 @@ export function useTopologyView(options: TopologyViewOptions): TopologyViewState
   useEffect(() => {
     writeStoredFilter(NETWORK_FILTER_KEY, state.networkFilter);
   }, [state.networkFilter]);
+
+  useEffect(() => {
+    writeStoredFilter(AGENT_FILTER_KEY, state.agentFilter);
+  }, [state.agentFilter]);
   // 下钻路径（不含总览）：总览 → 主机 A → 网段 X。
   // 所有「换层」只改这一样东西，拉数据统一由 `loadData` 的 effect 做（一次换层一个请求）。
   const [path, setPath] = useState<TopologyLevel[]>(() =>
@@ -742,6 +754,18 @@ export function useTopologyView(options: TopologyViewOptions): TopologyViewState
     ? countMatches(searchIndex, state.searchQuery)
     : null;
 
+  // 主机按「有没有 agentd」分两堆：工具条拿它做计数与 0 台禁用。
+  const agentCounts = useMemo(() => {
+    let agent = 0;
+    let none = 0;
+    for (const node of displayGraph?.nodes ?? []) {
+      if (node.objectKind !== 'HostInventory') continue;
+      if (hasAgentd(node)) agent += 1;
+      else none += 1;
+    }
+    return { agent, none };
+  }, [displayGraph]);
+
   return {
     graph: state.graph,
     displayGraph,
@@ -771,6 +795,9 @@ export function useTopologyView(options: TopologyViewOptions): TopologyViewState
     layerVisibility: state.layerVisibility,
     processFilter: state.processFilter,
     networkFilter: state.networkFilter,
+    agentFilter: state.agentFilter,
+    agentCounts,
+    isOverview: overviewGraph,
     networkFocus,
     /** 从总览往下钻的路径（不含总览）：面包屑与主机选择器都用它。 */
     path,
@@ -803,6 +830,7 @@ export function useTopologyView(options: TopologyViewOptions): TopologyViewState
     toggleLayer: (layer) => dispatch({ type: 'TOGGLE_LAYER', layer }),
     setProcessFilter: (filter) => dispatch({ type: 'SET_PROCESS_FILTER', filter }),
     setNetworkFilter: (filter) => dispatch({ type: 'SET_NETWORK_FILTER', filter }),
+    setAgentFilter: (filter) => dispatch({ type: 'SET_AGENT_FILTER', filter }),
     clearNetworkFocus: () => setNetworkFocusId(null),
     backToOverview,
     /** 退一层（历史栈 pop）。 */
@@ -820,8 +848,10 @@ export function useTopologyView(options: TopologyViewOptions): TopologyViewState
 
 const PROCESS_FILTERS = ['all', 'user', 'system'] as const;
 const NETWORK_FILTERS = ['all', 'shared', 'host'] as const;
+const AGENT_FILTERS = ['all', 'agent', 'none'] as const;
 const PROCESS_FILTER_KEY = 'wist-atlas-process-filter';
 const NETWORK_FILTER_KEY = 'wist-atlas-network-filter';
+const AGENT_FILTER_KEY = 'wist-atlas-agent-filter';
 
 function readStoredFilter<T extends string>(key: string, allowed: readonly T[]): T | 'all' {
   try {

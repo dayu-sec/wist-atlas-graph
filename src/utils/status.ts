@@ -1,5 +1,6 @@
 import type { HostProcessTopologyGraph, HostProcessTopologyNode } from '../types/domain';
 import type { TelemetryMap } from './telemetry';
+import { hasAgentd } from './agent-presence';
 
 export type StatusTone = 'ok' | 'warn' | 'danger' | 'unknown';
 
@@ -43,7 +44,7 @@ function hostStatus(node: HostProcessTopologyNode, fallbackScannedAt?: string | 
 
   // 「有没有 agentd」和「多久没上报」是两个正交维度：没有 agent 的机器
   // 云采集再新也不等于在线。
-  if (node.properties.agentd !== true) return { tone: 'unknown', label: '无 Agent' };
+  if (!hasAgentd(node)) return { tone: 'unknown', label: '无 Agent' };
 
   const observation = String(node.properties.observationState ?? '');
   if (observation === 'live') return { tone: 'ok', label: '在线' };
