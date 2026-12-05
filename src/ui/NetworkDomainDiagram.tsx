@@ -39,12 +39,18 @@ export default function NetworkDomainDiagram({
 }: Props) {
   // 空子网默认折叠；展开后重算版式。
   const [showEmpty, setShowEmpty] = useState(false);
-  // 换 VPC 时回到「折叠空子网」的默认态；同一 VPC 的 60s 刷新不重置。
-  const domainId = useMemo(
-    () => graph.nodes.find((node) => node.objectKind === 'NetworkDomain')?.id ?? null,
+  // 换 VPC（或从单 VPC 切到全视角）时回到「折叠空子网」的默认态；同一批域的 60s
+  // 刷新不重置 —— 所以比的是**域集合**，不是第一张图的域。
+  const domainKey = useMemo(
+    () =>
+      graph.nodes
+        .filter((node) => node.objectKind === 'NetworkDomain')
+        .map((node) => node.id)
+        .sort()
+        .join(','),
     [graph.nodes],
   );
-  useEffect(() => setShowEmpty(false), [domainId]);
+  useEffect(() => setShowEmpty(false), [domainKey]);
   const layout = useMemo(
     () => computeNetworkDomainLayout(graph, { hideEmptySegments: !showEmpty }),
     [graph, showEmpty],
@@ -110,8 +116,25 @@ export default function NetworkDomainDiagram({
   }
 
   const { positions, containers, emptySegments } = layout;
-  // 域名标题报**总子网数**：折叠的空子网也算，下面的摘要只说明其中多少个没展开。
-  const totalSegments = graph.nodes.filter((node) => node.objectKind === 'NetworkSegment').length;
+  // 每个 VPC 框自己的子网数（含折叠的空子网）：全视角里多个框各算各的，
+  // 不能像单 VPC 时那样报全图的子网总数。
+  const segmentCountByDomain = useMemo(() => {
+    const counts = new Map<string, number>();
+    const domainIds = new Set(
+      graph.nodes.filter((node) => node.objectKind === 'NetworkDomain').map((node) => node.id),
+    );
+    for (const edge of graph.edges) {
+      if (edge.edgeKind !== 'network_domain_assoc') continue;
+      if (!domainIds.has(edge.target)) continue;
+      counts.set(edge.target, (counts.get(edge.target) ?? 0) + 1);
+    }
+    // 单个 VPC 的老图没有归属边：整张图的子网都算它的。
+    if (counts.size === 0 && domainIds.size === 1) {
+      const [only] = [...domainIds];
+      counts.set(only, graph.nodes.filter((node) => node.objectKind === 'NetworkSegment').length);
+    }
+    return counts;
+  }, [graph]);
 
   const minX = Math.min(...containers.map((box) => box.x));
   const minY = Math.min(...containers.map((box) => box.y));
@@ -161,7 +184,7 @@ export default function NetworkDomainDiagram({
                       <span className="font-semibold">
                         {box.label}
                         <span className="ml-2 font-normal text-ink-mute">
-                          {totalSegments} 子网 · {box.hostCount} 台主机
+                          {segmentCountByDomain.get(box.id) ?? 0} 子网 · {box.hostCount} 台主机
                         </span>
                       </span>
                     ) : isUnassigned || !node || !onOpenNetwork ? (

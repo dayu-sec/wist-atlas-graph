@@ -19,6 +19,8 @@ const SEGMENT_MIN_WIDTH = 320;
 const SEGMENT_GAP = 14;
 const DOMAIN_HEADER = 36;
 const DOMAIN_PAD = 20;
+/** 多 VPC 图里两个 VPC 框之间的间距。 */
+const DOMAIN_GAP = 24;
 const MAX_TILE_COLUMNS = 6;
 const TILE_TARGET_ASPECT = 1.6;
 
@@ -131,14 +133,19 @@ function planRow(id: string, label: string, hosts: HostProcessTopologyNode[]): R
  *
  * 空子网默认折叠（`hideEmptySegments`），宿主用 `emptySegments` 渲染「N 个空子网」摘要。
  * 没有子网归属的主机会进入一个「未归属子网」伪泳道，不丢节点。
+ *
+ * **多 VPC**：一张图里可以有多个 `NetworkDomain`（全视角）。子网靠
+ * `network_domain_assoc` 边归属到各自的 VPC，每个 VPC 一块，自上而下叠放；
+ * 单 VPC 的图可以不带这类边 —— 那时整张图的子网都算它的（保持旧行为）。
  */
 export function computeNetworkDomainLayout(
   graph: HostProcessTopologyGraph,
   options: NetworkDomainLayoutOptions = {},
 ): NetworkDomainLayout | null {
-  const domains = graph.nodes.filter((node) => node.objectKind === 'NetworkDomain');
-  if (domains.length !== 1) return null;
-  const domain = domains[0];
+  const domains = graph.nodes
+    .filter((node) => node.objectKind === 'NetworkDomain')
+    .sort(compareNodes);
+  if (domains.length === 0) return null;
   const hideEmptySegments = options.hideEmptySegments ?? true;
 
   const segments = graph.nodes
@@ -171,6 +178,110 @@ export function computeNetworkDomainLayout(
     if (first) segmentByHost.set(hostId, first);
   }
 
+  // 子网 → VPC：多 VPC 图靠归属边；没有归属边的单 VPC 图整张算一个域。
+  const domainIds = new Set(domains.map((domain) => domain.id));
+  const domainBySegment = new Map<string, string>();
+  for (const edge of graph.edges) {
+    if (edge.edgeKind !== 'network_domain_assoc') continue;
+    if (!domainIds.has(edge.target) || !segmentIds.has(edge.source)) continue;
+    domainBySegment.set(edge.source, edge.target);
+  }
+  const soleDomainId = domains.length === 1 ? domains[0].id : null;
+  const domainOf = (segmentId: string): string | null =>
+    domainBySegment.get(segmentId) ?? soleDomainId;
+
+  // 主机跟着它的泳道归到 VPC；连不到任何 VPC 的落在第一块，不丢节点。
+  const hostsByDomain = new Map<string, HostProcessTopologyNode[]>(
+    domains.map((domain) => [domain.id, []]),
+  );
+  const orphanHosts: HostProcessTopologyNode[] = [];
+  for (const host of hosts) {
+    const segmentId = segmentByHost.get(host.id);
+    const owner = segmentId ? domainOf(segmentId) : null;
+    if (owner && hostsByDomain.has(owner)) hostsByDomain.get(owner)?.push(host);
+    else orphanHosts.push(host);
+  }
+
+  // 每个 VPC 一块，自上而下叠放：横排会把「VPC → 子网 → 主机」的从属关系
+  // 在扫读时切断，也得为宽度不同的 VPC 预留同样高的空框。
+  const blocks = domains.map((domain, index) =>
+    layoutDomainBlock({
+      domain,
+      segments: segments.filter((segment) => domainOf(segment.id) === domain.id),
+      hosts: hostsByDomain.get(domain.id) ?? [],
+      // 未归属主机只进第一块，免得同一台机在几张图里重复出现。
+      orphanHosts: index === 0 ? orphanHosts : [],
+      segmentByHost,
+      hideEmptySegments,
+    }),
+  );
+
+  const positions: Record<string, GraphPoint> = {};
+  const containers: NetworkContainerBox[] = [];
+  const emptySegments: EmptySegment[] = [];
+  const width = Math.max(...blocks.map((block) => block.width));
+  let cursorY = 0;
+  for (const block of blocks) {
+    // 宽度不同的 VPC 居中叠放：左对齐会让整张图像被切了一刀。
+    const dx = (width - block.width) / 2;
+    for (const [id, point] of Object.entries(block.positions)) {
+      positions[id] = { x: point.x + dx, y: point.y + cursorY };
+    }
+    for (const box of block.containers) {
+      containers.push({ ...box, x: box.x + dx, y: box.y + cursorY });
+    }
+    emptySegments.push(...block.emptySegments);
+    cursorY += block.height + DOMAIN_GAP;
+  }
+
+  // 与其它版式一致：以整张图的包围盒中心为 (0,0)。
+  const minX = Math.min(...containers.map((box) => box.x));
+  const maxX = Math.max(...containers.map((box) => box.x + box.width));
+  const minY = Math.min(...containers.map((box) => box.y));
+  const maxY = Math.max(...containers.map((box) => box.y + box.height));
+  const centerX = (minX + maxX) / 2;
+  const centerY = (minY + maxY) / 2;
+  for (const point of Object.values(positions)) {
+    point.x -= centerX;
+    point.y -= centerY;
+  }
+  for (const box of containers) {
+    box.x -= centerX;
+    box.y -= centerY;
+  }
+
+  return {
+    positions,
+    containers,
+    segmentByHost: Object.fromEntries(segmentByHost),
+    emptySegments,
+  };
+}
+
+type DomainBlock = {
+  width: number;
+  height: number;
+  positions: Record<string, GraphPoint>;
+  containers: NetworkContainerBox[];
+  emptySegments: EmptySegment[];
+};
+
+/** 一个 VPC 框：外层框 + 子网泳道 + 主机图标块，坐标以框左上角为原点。 */
+function layoutDomainBlock({
+  domain,
+  segments,
+  hosts,
+  orphanHosts,
+  segmentByHost,
+  hideEmptySegments,
+}: {
+  domain: HostProcessTopologyNode;
+  segments: HostProcessTopologyNode[];
+  hosts: HostProcessTopologyNode[];
+  orphanHosts: HostProcessTopologyNode[];
+  segmentByHost: Map<string, string>;
+  hideEmptySegments: boolean;
+}): DomainBlock {
   const rows: RowPlan[] = [];
   const emptySegments: EmptySegment[] = [];
 
@@ -188,23 +299,20 @@ export function computeNetworkDomainLayout(
     rows.push(planRow(segment.id, segment.label, rowHosts));
   }
 
-  // 没有子网归属的主机：进一个伪泳道，不丢节点。
-  const assignedHostIds = new Set(segmentByHost.keys());
-  const orphanHosts = hosts.filter((host) => !assignedHostIds.has(host.id));
   if (orphanHosts.length > 0) {
     rows.push(planRow('network-domain:unassigned', '未归属子网', orphanHosts));
   }
 
   const contentTop = DOMAIN_HEADER + DOMAIN_PAD;
   const maxRowWidth = rows.reduce((max, row) => Math.max(max, row.width), 0);
-  const domainWidth = Math.max(SEGMENT_MIN_WIDTH + DOMAIN_PAD * 2, maxRowWidth + DOMAIN_PAD * 2);
+  const width = Math.max(SEGMENT_MIN_WIDTH + DOMAIN_PAD * 2, maxRowWidth + DOMAIN_PAD * 2);
 
   let cursorY = contentTop;
   for (const row of rows) {
     cursorY += row.height + SEGMENT_GAP;
   }
   const rowsHeight = rows.length > 0 ? cursorY - SEGMENT_GAP - contentTop : 0;
-  const domainHeight = contentTop + rowsHeight + DOMAIN_PAD;
+  const height = contentTop + rowsHeight + DOMAIN_PAD;
 
   const positions: Record<string, GraphPoint> = {};
   const containers: NetworkContainerBox[] = [];
@@ -238,28 +346,11 @@ export function computeNetworkDomainLayout(
     label: domain.label,
     x: 0,
     y: 0,
-    width: domainWidth,
-    height: domainHeight,
-    hostCount: hosts.length,
+    width,
+    height,
+    hostCount: hosts.length + orphanHosts.length,
   });
-  positions[domain.id] = { x: domainWidth / 2, y: domainHeight / 2 };
+  positions[domain.id] = { x: width / 2, y: height / 2 };
 
-  // 与其它版式一致：以 (0,0) 为图心。
-  const dx = -domainWidth / 2;
-  const dy = -domainHeight / 2;
-  for (const point of Object.values(positions)) {
-    point.x += dx;
-    point.y += dy;
-  }
-  for (const box of containers) {
-    box.x += dx;
-    box.y += dy;
-  }
-
-  return {
-    positions,
-    containers,
-    segmentByHost: Object.fromEntries(segmentByHost),
-    emptySegments,
-  };
+  return { width, height, positions, containers, emptySegments };
 }

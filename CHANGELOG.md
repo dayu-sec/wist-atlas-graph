@@ -1,8 +1,18 @@
 # 更新日志
 
 本文件记录 `@dayu-sec/wist-atlas-graph` 的所有重要变更。格式遵循
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/)，版本号遵循
+[Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。
+
+## [0.8.5] - 2026-12-05
+
+### Added
+
+- **VPC 网络图支持多个域**：`computeNetworkDomainLayout` 不再要求「恰好一个 VPC」。
+  子网靠 `network_domain_assoc` 边归到各自的 VPC，每个 VPC 一块、自上而下叠放；
+  宽度不同的块居中叠，整张图以包围盒中心为原点。没有这类边的单 VPC 图行为不变。
+- `NetworkDomainDiagram` 的 VPC 标题改成**报自己那个域的子网数**（以前全视角下会
+  每个框都报全图总数）。
 
 ## [0.8.4] - 2026-12-03
 

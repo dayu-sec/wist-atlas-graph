@@ -73,13 +73,44 @@ function baseGraph(): HostProcessTopologyGraph {
   );
 }
 
-test('VPC 版式：没有域或多于一个域时交给兜底版式', () => {
+test('VPC 版式：没有域时交给兜底版式', () => {
   assert.equal(computeNetworkDomainLayout(graph([], [])), null);
-  const twoDomains = graph(
-    [node('domain:1', 'NetworkDomain'), node('domain:2', 'NetworkDomain')],
-    [],
+});
+
+test('VPC 版式：多个域各自成框，子网按归属边分家', () => {
+  const source = graph(
+    [
+      node('domain:1', 'NetworkDomain', { cidr: '10.0.0.0/16' }),
+      node('seg:a', 'NetworkSegment', { cidr: '10.0.1.0/24' }),
+      node('host:1', 'HostInventory'),
+      node('domain:2', 'NetworkDomain', { cidr: '10.1.0.0/16' }),
+      node('seg:b', 'NetworkSegment', { cidr: '10.1.1.0/24' }),
+      node('host:2', 'HostInventory'),
+    ],
+    [
+      edge('seg:a', 'domain:1', 'network_domain_assoc'),
+      edge('seg:b', 'domain:2', 'network_domain_assoc'),
+      edge('host:1', 'seg:a', 'host_network_assoc'),
+      edge('host:2', 'seg:b', 'host_network_assoc'),
+    ],
   );
-  assert.equal(computeNetworkDomainLayout(twoDomains), null);
+  const layout = computeNetworkDomainLayout(source);
+  assert.ok(layout);
+
+  const domainBoxes = layout.containers.filter((box) => box.objectKind === 'NetworkDomain');
+  assert.equal(domainBoxes.length, 2, '两个 VPC 各一个框');
+  const [first, second] = domainBoxes;
+  assert.equal(first.hostCount, 1);
+  assert.equal(second.hostCount, 1);
+
+  // 上下叠放，不重叠。
+  assert.ok(
+    first.y + first.height <= second.y || second.y + second.height <= first.y,
+    '两个 VPC 框不应重叠',
+  );
+  // 主机落在自己那个 VPC 的框里。
+  assert.ok(inside(first, layout.positions['host:1']));
+  assert.ok(inside(second, layout.positions['host:2']));
 });
 
 test('VPC 版式：子网泳道包住主机块，整体以原点居中', () => {
