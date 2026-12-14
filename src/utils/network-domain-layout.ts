@@ -141,8 +141,8 @@ function planRow(id: string, label: string, hosts: HostProcessTopologyNode[]): R
  * 没有子网归属的主机会进入一个「未归属子网」伪泳道，不丢节点。
  *
  * **多 VPC**：一张图里可以有多个 `NetworkDomain`（全视角）。子网靠
- * `network_domain_assoc` 边归属到各自的 VPC，每个 VPC 一块，按列装到画布上
- * （单列会变成一条又高又窄的带子，整张图被迫缩得看不清）；
+ * `network_domain_assoc` 边归属到各自的 VPC，每个 VPC 一块，用经典的
+ * 固定矩形 2D 装箱（MaxRects + bottom-left，宽度搜索到目标宽高比）排到画布上；
  * 单 VPC 的图可以不带这类边 —— 那时整张图的子网都算它的（保持旧行为）。
  */
 export function computeNetworkDomainLayout(
@@ -226,27 +226,15 @@ export function computeNetworkDomainLayout(
   const positions: Record<string, GraphPoint> = {};
   const containers: NetworkContainerBox[] = [];
   const emptySegments: EmptySegment[] = [];
-  const columns = packDomainColumns(blocks);
-  const columnWidths = columns.map((column) =>
-    Math.max(...column.map((block) => block.width)),
-  );
-  let cursorX = 0;
-  for (const [index, column] of columns.entries()) {
-    // 列宽取本列最宽的那块，窄的框在列内居中：左对齐会让整张图看上去被切了一刀。
-    const columnWidth = columnWidths[index];
-    let cursorY = 0;
-    for (const block of column) {
-      const dx = cursorX + (columnWidth - block.width) / 2;
-      for (const [id, point] of Object.entries(block.positions)) {
-        positions[id] = { x: point.x + dx, y: point.y + cursorY };
-      }
-      for (const box of block.containers) {
-        containers.push({ ...box, x: box.x + dx, y: box.y + cursorY });
-      }
-      emptySegments.push(...block.emptySegments);
-      cursorY += block.height + DOMAIN_GAP;
+  for (const placement of packDomainBlocks(blocks)) {
+    const { block, x: dx, y: dy } = placement;
+    for (const [id, point] of Object.entries(block.positions)) {
+      positions[id] = { x: point.x + dx, y: point.y + dy };
     }
-    cursorX += columnWidth + DOMAIN_COLUMN_GAP;
+    for (const box of block.containers) {
+      containers.push({ ...box, x: box.x + dx, y: box.y + dy });
+    }
+    emptySegments.push(...block.emptySegments);
   }
 
   // 与其它版式一致：以整张图的包围盒中心为 (0,0)。
@@ -282,13 +270,256 @@ type DomainBlock = {
 };
 
 /**
- * 把 VPC 块装进若干列，返回**最接近目标宽高比**的那种装法。
+ * 多 VPC 的经典固定矩形 2D 装箱：MaxRects + bottom-left 选位。
  *
- * 一个域的时候直接一列，与旧版式完全一致；宽的域（子网多、每行主机多）会自动阻止
- * 分列 —— 两列各放一个 1000px 宽的框，总宽反而超出屏幕。
+ * 为什么不再用「按列贪心」：VPC 块尺寸差异很大（3 子网 11 主机 vs 1 子网 1 主机），
+ * 单纯塞进最矮列会留下大片空洞、列宽不齐。这里用经典 MaxRects：
+ * - 按高/宽降序逐块放（FFDH 思路）；
+ * - 选位用 BSSF（剩余短边最小），比 bottom-left 更能避免「先把右侧竖列填满、
+ *   底部只剩一截」的局部最优；
+ * - 候选画布宽度与高度都设上限搜索，每次装箱结束后用目标宽高比 + 面积利用率打分。
+ * 无界高度会让 BSSF 退化成只看横向剩余，所以必须有界。
+ * - 用 MaxRects 的 split/prune 维护剩余矩形。
  */
-function packDomainColumns(blocks: DomainBlock[]): DomainBlock[][] {
-  return packColumns(blocks, DOMAIN_GAP, DOMAIN_COLUMN_GAP, DOMAIN_TARGET_ASPECT, 4);
+function packDomainBlocks(blocks: DomainBlock[]): Array<{ block: DomainBlock; x: number; y: number }> {
+  if (blocks.length === 0) return [];
+  if (blocks.length === 1) return [{ block: blocks[0], x: 0, y: 0 }];
+
+  // FFDH 的经典排序：高的先放；同高按宽，仍同则保持输入（名称）顺序。
+  const ordered = blocks
+    .map((block, index) => ({ block, index }))
+    .sort(
+      (left, right) =>
+        right.block.height - left.block.height ||
+        right.block.width - left.block.width ||
+        left.index - right.index,
+    )
+    .map((item) => item.block);
+
+  const gapX = DOMAIN_COLUMN_GAP;
+  const gapY = DOMAIN_GAP;
+  const totalArea = ordered.reduce(
+    (sum, block) => sum + block.width * block.height,
+    0,
+  );
+  const maxItemWidth = Math.max(...ordered.map((block) => block.width));
+  const totalWidth =
+    ordered.reduce((sum, block) => sum + block.width + gapX, -gapX);
+  const pitchArea = ordered.reduce(
+    (sum, block) => sum + (block.width + gapX) * (block.height + gapY),
+    0,
+  );
+  const maxItemHeight = Math.max(...ordered.map((block) => block.height));
+
+  const candidateWidths = new Set<number>();
+  const addWidth = (value: number) => {
+    const width = Math.round(value);
+    if (width >= maxItemWidth && width <= totalWidth) candidateWidths.add(width);
+  };
+  addWidth(maxItemWidth);
+  addWidth(totalWidth);
+  addWidth(Math.sqrt(pitchArea * DOMAIN_TARGET_ASPECT));
+  const span = Math.max(0, totalWidth - maxItemWidth);
+  for (let index = 1; index < 48; index += 1) {
+    addWidth(maxItemWidth + (span * index) / 48);
+  }
+
+  let best: {
+    placements: Array<{ block: DomainBlock; x: number; y: number }>;
+    score: number;
+  } | null = null;
+  for (const width of candidateWidths) {
+    const baseHeight = Math.max(
+      maxItemHeight,
+      Math.round(width / DOMAIN_TARGET_ASPECT),
+    );
+    const candidateHeights = new Set<number>();
+    for (const offset of [-2, -1, 0, 1, 2]) {
+      const height = Math.max(maxItemHeight, baseHeight + offset * gapY);
+      candidateHeights.add(height);
+    }
+    candidateHeights.add(
+      Math.max(maxItemHeight, Math.round(Math.sqrt(pitchArea / DOMAIN_TARGET_ASPECT))),
+    );
+    for (const height of candidateHeights) {
+      const placements = packRectsMaxRects(
+        ordered,
+        width + gapX,
+        height + gapY,
+        gapX,
+        gapY,
+      );
+      if (!placements) continue;
+      const maxX = Math.max(
+        ...placements.map((item) => item.x + item.block.width),
+      );
+      const maxY = Math.max(
+        ...placements.map((item) => item.y + item.block.height),
+      );
+      if (maxX <= 0 || maxY <= 0) continue;
+      const occupancy = totalArea / (maxX * maxY);
+      const aspect = maxX / maxY;
+      const score =
+        Math.abs(Math.log(aspect / DOMAIN_TARGET_ASPECT)) +
+        (1 - Math.min(1, occupancy)) * 0.4;
+      if (!best || score < best.score) {
+        best = { placements, score };
+      }
+    }
+  }
+
+  if (best) return best.placements;
+  // 理论上不会落到这里；保留确定性兜底：按单列排开。
+  let cursorY = 0;
+  return ordered.map((block) => {
+    const placement = { block, x: 0, y: cursorY };
+    cursorY += block.height + gapY;
+    return placement;
+  });
+}
+
+type PackFreeRect = { x: number; y: number; width: number; height: number };
+
+function rectsIntersect(left: PackFreeRect, right: PackFreeRect): boolean {
+  return (
+    left.x < right.x + right.width &&
+    left.x + left.width > right.x &&
+    left.y < right.y + right.height &&
+    left.y + left.height > right.y
+  );
+}
+
+function pruneFreeRects(rects: PackFreeRect[]): PackFreeRect[] {
+  const eps = 1e-6;
+  const kept: PackFreeRect[] = [];
+  for (let index = 0; index < rects.length; index += 1) {
+    const a = rects[index];
+    let contained = false;
+    for (let other = 0; other < rects.length; other += 1) {
+      if (other === index) continue;
+      const b = rects[other];
+      const inside =
+        a.x >= b.x - eps &&
+        a.y >= b.y - eps &&
+        a.x + a.width <= b.x + b.width + eps &&
+        a.y + a.height <= b.y + b.height + eps;
+      if (!inside) continue;
+      const same =
+        Math.abs(a.x - b.x) < eps &&
+        Math.abs(a.y - b.y) < eps &&
+        Math.abs(a.width - b.width) < eps &&
+        Math.abs(a.height - b.height) < eps;
+      if (!same || other < index) {
+        contained = true;
+        break;
+      }
+    }
+    if (!contained) kept.push(a);
+  }
+  return kept;
+}
+
+/** 单次固定箱尺寸下的 MaxRects（BSSF 选位）+ 间隙膨胀。 */
+function packRectsMaxRects(
+  blocks: DomainBlock[],
+  binWidth: number,
+  binHeight: number,
+  gapX: number,
+  gapY: number,
+): Array<{ block: DomainBlock; x: number; y: number }> | null {
+  let free: PackFreeRect[] = [
+    { x: 0, y: 0, width: binWidth, height: binHeight },
+  ];
+  const placements: Array<{ block: DomainBlock; x: number; y: number }> =
+    [];
+
+  for (const block of blocks) {
+    const pitchWidth = block.width + gapX;
+    const pitchHeight = block.height + gapY;
+    let bestIndex = -1;
+    let bestX = Number.POSITIVE_INFINITY;
+    let bestY = Number.POSITIVE_INFINITY;
+    let bestShort = Number.POSITIVE_INFINITY;
+    let bestLong = Number.POSITIVE_INFINITY;
+    for (let index = 0; index < free.length; index += 1) {
+      const rect = free[index];
+      if (rect.width + 1e-6 < pitchWidth || rect.height + 1e-6 < pitchHeight) {
+        continue;
+      }
+      const leftoverWidth = rect.width - pitchWidth;
+      const leftoverHeight = rect.height - pitchHeight;
+      const short = Math.min(leftoverWidth, leftoverHeight);
+      const long = Math.max(leftoverWidth, leftoverHeight);
+      // BSSF（best short side fit）：先让剩余短边最小；
+      // 仍相等时再比长边、靠上、靠左，保证结果确定。
+      if (
+        short < bestShort - 1e-6 ||
+        (Math.abs(short - bestShort) <= 1e-6 &&
+          (long < bestLong - 1e-6 ||
+            (Math.abs(long - bestLong) <= 1e-6 &&
+              (rect.y < bestY - 1e-6 ||
+                (Math.abs(rect.y - bestY) <= 1e-6 && rect.x < bestX - 1e-6)))))
+      ) {
+        bestIndex = index;
+        bestX = rect.x;
+        bestY = rect.y;
+        bestShort = short;
+        bestLong = long;
+      }
+    }
+    if (bestIndex < 0) return null;
+
+    const x = bestX;
+    const y = bestY;
+    placements.push({ block, x, y });
+    const used: PackFreeRect = {
+      x,
+      y,
+      width: pitchWidth,
+      height: pitchHeight,
+    };
+    const next: PackFreeRect[] = [];
+    for (const rect of free) {
+      if (!rectsIntersect(rect, used)) {
+        next.push(rect);
+        continue;
+      }
+      if (used.x > rect.x + 1e-6) {
+        next.push({
+          x: rect.x,
+          y: rect.y,
+          width: used.x - rect.x,
+          height: rect.height,
+        });
+      }
+      if (used.x + used.width < rect.x + rect.width - 1e-6) {
+        next.push({
+          x: used.x + used.width,
+          y: rect.y,
+          width: rect.x + rect.width - (used.x + used.width),
+          height: rect.height,
+        });
+      }
+      if (used.y > rect.y + 1e-6) {
+        next.push({
+          x: rect.x,
+          y: rect.y,
+          width: rect.width,
+          height: used.y - rect.y,
+        });
+      }
+      if (used.y + used.height < rect.y + rect.height - 1e-6) {
+        next.push({
+          x: rect.x,
+          y: used.y + used.height,
+          width: rect.width,
+          height: rect.y + rect.height - (used.y + used.height),
+        });
+      }
+    }
+    free = pruneFreeRects(next);
+  }
+  return placements;
 }
 
 /**

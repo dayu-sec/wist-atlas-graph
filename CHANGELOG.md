@@ -4,6 +4,14 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.8.9] - 2026-12-14
+
+### Changed
+
+- **多 VPC 外层改为经典 2D 装箱（MaxRects + BSSF）**：大小不一的多个 VPC 不再按
+  等高列拼成一条长条，而是按最佳短边适配放进最合适的空位，块之间互不重叠，
+  同样的视口下画布更紧凑、更接近方形。单域时版式与旧版一致。
+
 ## [0.8.8] - 2026-12-06
 
 ### Changed

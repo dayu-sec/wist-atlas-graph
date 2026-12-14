@@ -160,7 +160,7 @@ test('VPC 版式：泳道多时在一个 VPC 内部也分列，不拉成一条�
   }
 });
 
-test('VPC 版式：域多时按列装箱，不排成一条长条', () => {
+test('VPC 版式：域多时按经典 2D 装箱铺开，不排成一条长条', () => {
   const nodes: HostProcessTopologyNode[] = [];
   const edges: HostProcessTopologyEdge[] = [];
   for (let index = 0; index < 8; index += 1) {
@@ -195,6 +195,86 @@ test('VPC 版式：域多时按列装箱，不排成一条长条', () => {
     const point = layout.positions[`host:${index}`];
     assert.ok(domains.some((box) => inside(box, point)), `host:${index} 落在图外`);
   }
+});
+
+test('VPC 版式：大小不一的多个 VPC 按 2D 装箱互不重叠且填满较小画布', () => {
+  const nodes: HostProcessTopologyNode[] = [];
+  const edges: HostProcessTopologyEdge[] = [];
+  const shapes: Array<{ name: string; segments: number[] }> = [
+    { name: 'vpc-dev', segments: [10, 1, 1] },
+    { name: 'vpc-hk-ent-lab', segments: [1] },
+    { name: 'vpc-hk-ent-service', segments: [3] },
+    { name: 'vpc-lab', segments: [3] },
+    { name: 'vpc-ops', segments: [2] },
+    { name: 'vpc-sec', segments: [2] },
+  ];
+  for (const shape of shapes) {
+    const domainId = `domain:${shape.name}`;
+    nodes.push(node(domainId, 'NetworkDomain', { cidr: '10.0.0.0/16' }));
+    shape.segments.forEach((hostCount, segmentIndex) => {
+      const segmentId = `seg:${shape.name}:${segmentIndex}`;
+      nodes.push(
+        node(segmentId, 'NetworkSegment', { cidr: `10.0.${segmentIndex}.0/24` }),
+      );
+      edges.push(edge(segmentId, domainId, 'network_domain_assoc'));
+      for (let hostIndex = 0; hostIndex < hostCount; hostIndex += 1) {
+        const hostId = `host:${shape.name}:${segmentIndex}:${hostIndex}`;
+        nodes.push(node(hostId, 'HostInventory'));
+        edges.push(edge(hostId, segmentId, 'host_network_assoc'));
+      }
+    });
+  }
+
+  const layout = computeNetworkDomainLayout(graph(nodes, edges));
+  assert.ok(layout);
+  const domains = layout.containers.filter((box) => box.objectKind === 'NetworkDomain');
+  assert.equal(domains.length, shapes.length);
+
+  // 任意两个 VPC 框不能重叠。
+  for (let leftIndex = 0; leftIndex < domains.length; leftIndex += 1) {
+    const a = domains[leftIndex];
+    for (let rightIndex = leftIndex + 1; rightIndex < domains.length; rightIndex += 1) {
+      const b = domains[rightIndex];
+      const overlap =
+        a.x < b.x + b.width &&
+        a.x + a.width > b.x &&
+        a.y < b.y + b.height &&
+        a.y + a.height > b.y;
+      assert.equal(overlap, false, `${a.id} 与 ${b.id} 重叠`);
+    }
+  }
+
+  const maxX = Math.max(...domains.map((box) => box.x + box.width));
+  const minX = Math.min(...domains.map((box) => box.x));
+  const maxY = Math.max(...domains.map((box) => box.y + box.height));
+  const minY = Math.min(...domains.map((box) => box.y));
+  const width = maxX - minX;
+  const height = maxY - minY;
+  const singleColumnHeight =
+    domains.reduce((sum, box) => sum + box.height, 0) +
+    24 * (domains.length - 1);
+  const singleRowWidth =
+    domains.reduce((sum, box) => sum + box.width, 0) +
+    28 * (domains.length - 1);
+  assert.ok(width < singleRowWidth * 0.8, '多 VPC 不能排成一条横排');
+  assert.ok(height < singleColumnHeight * 0.8, '多 VPC 不能排成一条竖列');
+  assert.ok(
+    width / height > 0.8 && width / height < 2.5,
+    `整张图宽高比应接近目标视口：${(width / height).toFixed(2)}`,
+  );
+
+  // 大 VPC 与至少一个小 VPC 并排（装箱会利用大块旁边/下方的空间）。
+  const large = domains.find((box) => box.width === Math.max(...domains.map((item) => item.width)));
+  assert.ok(large);
+  const sideBySide = domains.some((other) => {
+    if (other === large) return false;
+    const apartX =
+      large.x + large.width <= other.x || other.x + other.width <= large.x;
+    const overlapY =
+      large.y < other.y + other.height && other.y < large.y + large.height;
+    return apartX && overlapY;
+  });
+  assert.equal(sideBySide, true, '大 VPC 旁边应能摆下其它 VPC');
 });
 
 test('VPC 版式：子网泳道包住主机块，整体以原点居中', () => {
