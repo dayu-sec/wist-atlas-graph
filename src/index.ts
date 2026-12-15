@@ -20,5 +20,6 @@ export * from './utils/network-scope';
 export * from './utils/agent-presence';
 export * from './utils/focus-layout';
 export * from './utils/network-domain-layout';
+export * from './utils/public-ip';
 export * from './display/build-display-graph';
 export * from './api/client';

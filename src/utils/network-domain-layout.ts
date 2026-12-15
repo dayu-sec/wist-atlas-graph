@@ -10,7 +10,8 @@ import type { GraphPoint } from './focus-layout';
  */
 // 160 宽是为了让 `DEV-INT-WarpAxis-02` 这类主机名能显示全；112 会把它们全截成
 // `DEV-INT-...`，同子网几台机就分不出来了。
-export const NETWORK_DOMAIN_TILE = { width: 160, height: 76 } as const;
+// 高 96 要容得下标题 + 地址 + EIP 行 + WanIP 行 + 多网卡行，少一行就会裁掉公网地址。
+export const NETWORK_DOMAIN_TILE = { width: 160, height: 96 } as const;
 
 const TILE_GAP = 10;
 const SEGMENT_HEADER = 28;

@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { HostProcessTopologyGraph, HostProcessTopologyNode, Theme } from '../index';
-import { computeNetworkDomainLayout, getNodeStyle, NETWORK_DOMAIN_TILE } from '../index';
+import {
+  computeNetworkDomainLayout,
+  getNodeStyle,
+  hostWanIpAddresses,
+  NETWORK_DOMAIN_TILE,
+} from '../index';
 import GraphRoot from './GraphRoot';
 import { KindGlyph } from './icons';
 
@@ -19,12 +24,47 @@ type Props = {
 
 const MARGIN = 24;
 
+
+/**
+ * 主机卡上的一行公网地址：EIP 黄、WanIP 蓝，多地址折叠成 `+N`，完整列表放 title。
+ * 公网入口是这张图里唯一「对外」的东西，底色、描边、字色三层强调，
+ * 淡底 + 亮框保证在 160px 的小卡里也能一眼看到。
+ */
+function PublicIpRow({
+  addresses,
+  accent,
+  stroke,
+}: {
+  addresses: string[];
+  accent: string;
+  stroke: string;
+}) {
+  if (addresses.length === 0) return null;
+  return (
+    <span
+      className="flex min-w-0 items-center gap-1 rounded border px-1 py-px text-[10px] font-semibold"
+      style={{
+        color: accent,
+        background: `color-mix(in srgb, ${stroke} 38%, transparent)`,
+        borderColor: `color-mix(in srgb, ${stroke} 90%, transparent)`,
+      }}
+      title={addresses.join(', ')}
+    >
+      <KindGlyph kind="ElasticIp" className="size-2.5 shrink-0" />
+      <span className="truncate">
+        {addresses[0]}
+        {addresses.length > 1 ? ` +${addresses.length - 1}` : ''}
+      </span>
+    </span>
+  );
+}
+
 /**
  * VPC 网络/设备图：VPC 框 → 子网泳道 → 主机小图标块。
  *
  * 借鉴云厂商资源图（AWS VPC Resource Map / Azure Network Watcher）：
  * - 容器只表达归属，一个 VPC 框 + 每子网一条泳道；
- * - 主机是 96px 图标块（图标 / 名字 / 私网 IP / 公网 IP），不是数据卡；
+ * - 主机是紧凑图标块（图标 / 名字 / 私网 IP / 公网 IP），不是数据卡；
  * - 进程数、agentd 等明细留给点击后的主机视图，不往图里塞；
  * - 没有主机的子网默认折叠成一行摘要，避免空框把画布撑长。
  */
@@ -251,6 +291,8 @@ export default function NetworkDomainDiagram({
                 const selected = selectedNodeId === node.id;
                 const address = hostEndpoint.get(node.id) ?? String(node.properties.ipAddr ?? '');
                 const eips = hostEips.get(node.id) ?? [];
+                const eipAddresses = eips.map((eip) => eip.label);
+                const wanIps = hostWanIpAddresses(node, eipAddresses);
                 const nics = nicCount.get(node.id) ?? 0;
                 const style = getNodeStyle(node.objectKind);
                 const cardStyle: CSSProperties = {
@@ -279,26 +321,16 @@ export default function NetworkDomainDiagram({
                     <span className="truncate font-mono text-[10px] text-ink-mute">
                       {address || '未上报地址'}
                     </span>
-                    {eips.length > 0 ? (
-                      <span
-                        className="flex min-w-0 items-center gap-1 rounded border px-1 py-px text-[10px] font-semibold"
-                        style={{
-                          color: 'var(--node-eip-accent)',
-                          // 公网入口是这张图里唯一「对外」的东西：用黄块与主机卡区分开，
-                          // 底色、描边、字色三层都取 yellow，淡底 + 亮框保证在 160px 的小卡里
-                          // 也能一眼看到，而不是像一行普通 IP。
-                          background: 'color-mix(in srgb, var(--node-eip-stroke) 38%, transparent)',
-                          borderColor: 'color-mix(in srgb, var(--node-eip-stroke) 90%, transparent)',
-                        }}
-                        title={eips.map((eip) => eip.label).join(', ')}
-                      >
-                        <KindGlyph kind="ElasticIp" className="size-2.5 shrink-0" />
-                        <span className="truncate">
-                          {eips[0].label}
-                          {eips.length > 1 ? ` +${eips.length - 1}` : ''}
-                        </span>
-                      </span>
-                    ) : null}
+                    <PublicIpRow
+                      addresses={eipAddresses}
+                      accent="var(--node-eip-accent)"
+                      stroke="var(--node-eip-stroke)"
+                    />
+                    <PublicIpRow
+                      addresses={wanIps}
+                      accent="var(--node-wanip-accent)"
+                      stroke="var(--node-wanip-stroke)"
+                    />
                     {nics > 1 ? (
                       <span className="text-[9px] text-ink-faint">×{nics} 网段</span>
                     ) : null}

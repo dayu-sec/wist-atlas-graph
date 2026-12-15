@@ -4,6 +4,20 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.8.10] - 2026-12-15
+
+### Added
+
+- **VPC 拓扑主机卡新增普通公网 IP（WanIP）蓝色行**：读取主机节点 `properties.publicIps`，
+  与黄色 EIP 行并列展示；多地址折叠为 `+N` 并在 `title` 中列出完整列表，同一地址若已作为
+  EIP 节点展示则不再重复成蓝行。
+- 新增 `hostWanIpAddresses` 纯函数：容错读取 `publicIps`，过滤脏值/重复，并剔除已由
+  `ElasticIp` 表达的地址。
+
+### Changed
+
+- 主机图标块高度 `76` → `96`，容纳标题、地址、EIP 行、WanIP 行与多网卡行。
+
 ## [0.8.9] - 2026-12-14
 
 ### Changed

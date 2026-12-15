@@ -103,11 +103,13 @@ test('VPC 版式：多个域各自成框，子网按归属边分家', () => {
   assert.equal(first.hostCount, 1);
   assert.equal(second.hostCount, 1);
 
-  // 上下叠放，不重叠。
-  assert.ok(
-    first.y + first.height <= second.y || second.y + second.height <= first.y,
-    '两个 VPC 框不应重叠',
-  );
+  // 不重叠（排布方向由装箱按宽高比决定，不强制上下或左右）。
+  const overlap =
+    first.x < second.x + second.width &&
+    first.x + first.width > second.x &&
+    first.y < second.y + second.height &&
+    first.y + first.height > second.y;
+  assert.equal(overlap, false, '两个 VPC 框不应重叠');
   // 主机落在自己那个 VPC 的框里。
   assert.ok(inside(first, layout.positions['host:1']));
   assert.ok(inside(second, layout.positions['host:2']));

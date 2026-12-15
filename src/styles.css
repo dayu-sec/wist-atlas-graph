@@ -133,6 +133,9 @@
   --node-eip-fill: #fefce8;
   --node-eip-stroke: #eab308;
   --node-eip-accent: #854d0e;
+  --node-wanip-fill: #eff6ff;
+  --node-wanip-stroke: #3b82f6;
+  --node-wanip-accent: #1d4ed8;
   --node-summary-fill: #eef4ff;
   --node-summary-stroke: #6366f1;
   --node-summary-accent: #4338ca;
@@ -185,6 +188,9 @@
   --node-eip-fill: #2a2306;
   --node-eip-stroke: #facc15;
   --node-eip-accent: #fef08a;
+  --node-wanip-fill: #0c1f3d;
+  --node-wanip-stroke: #60a5fa;
+  --node-wanip-accent: #bfdbfe;
   --node-summary-fill: #1b1638;
   --node-summary-stroke: #a78bfa;
   --node-summary-accent: #ddd6fe;
