@@ -135,7 +135,7 @@ export default function NodeDetailPanel({
         <TelemetrySection node={node} telemetry={telemetry} demo={demo} />
 
         {node.objectKind === 'HostInventory' && hostTopology?.host.id === node.objectId ? (
-          <HostDetail topology={hostTopology} node={node} />
+          <HostDetail topology={hostTopology} node={node} onOpenService={onOpenService} />
         ) : node.objectKind === 'NetworkSegment' ? (
           <NetworkDetail node={node} graph={graph} />
         ) : node.objectKind === 'ServiceEntity' ? (
@@ -300,13 +300,16 @@ function TelemetrySection({
 function HostDetail({
   topology,
   node,
+  onOpenService,
 }: {
   topology: HostTopologyDto
   /** 节点的 `properties` 里带端侧标记（`agentd` / `agentdHealth` / `agentdObservedAt`）。 */
   node: HostProcessTopologyNode
+  onOpenService?: (serviceObjectId: string) => void
 }) {
   const os = [topology.host.osName, topology.host.osVersion].filter(Boolean).join(' ');
   const containers = topology.containers ?? [];
+  const services = topology.services ?? [];
 
   return (
     <div className="space-y-5">
@@ -352,10 +355,11 @@ function HostDetail({
       </Section>
 
       <Section title="规模">
-        <div className="atlas-grid grid-cols-3 gap-2">
+        <div className="atlas-grid grid-cols-2 gap-2">
           <Metric label="网段" value={topology.networkSegments.length} />
           <Metric label="进程" value={topology.processes.length} />
           <Metric label="容器" value={containers.length} />
+          <Metric label="服务" value={services.length} />
         </div>
       </Section>
 
@@ -397,6 +401,98 @@ function HostDetail({
           </ul>
         </Section>
       )}
+
+      <Section title={`服务（${services.length}）`}>
+        {services.length === 0 ? (
+          <p className="text-[11px] text-ink-faint">没有采集到这个主机上的服务</p>
+        ) : (
+          <ul className="space-y-1.5">
+            {services.map((item, index) => {
+              const serviceId = asString(item.service?.service_id);
+              const name = asString(item.service?.name) ?? '未命名服务';
+              const serviceType = asString(item.service?.service_type);
+              const endpoints = serviceEndpoints(item);
+              const instanceCount = item.instances?.length ?? 0;
+              const primaryRank = typeof item.primary_rank === 'number' ? item.primary_rank : 0;
+              const primaryReasons = Array.isArray(item.primary_reasons)
+                ? item.primary_reasons.filter(
+                    (reason): reason is string => typeof reason === 'string',
+                  )
+                : [];
+              const primaryTitle =
+                primaryRank > 0
+                  ? [
+                      `主服务 TOP${primaryRank}`,
+                      primaryReasons.length > 0 ? primaryReasons.join(' · ') : null,
+                    ]
+                      .filter(Boolean)
+                      .join('：')
+                  : undefined;
+              const body = (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate text-[11px] font-medium text-ink-soft" title={name}>
+                        {name}
+                      </span>
+                      {primaryRank > 0 ? (
+                        <span
+                          className="shrink-0 rounded-[4px] bg-brand px-1.5 py-0.5 text-[8.5px] font-semibold leading-none text-white"
+                          title={primaryTitle}
+                        >
+                          主服务 TOP{primaryRank}
+                        </span>
+                      ) : null}
+                    </div>
+                    <span className="shrink-0 text-[9.5px] text-ink-faint">
+                      {instanceCount > 0 ? `${instanceCount} 个实例` : '无实例'}
+                    </span>
+                  </div>
+                  {serviceType ? (
+                    <div className="mt-0.5 text-[9.5px] leading-3 text-ink-faint">{serviceType}</div>
+                  ) : null}
+                  {endpoints.length > 0 ? (
+                    <div className="mt-0.5 font-mono text-[9.5px] leading-3 text-ink-mute">
+                      {endpoints.join(' · ')}
+                    </div>
+                  ) : (
+                    <div className="mt-0.5 text-[9.5px] leading-3 text-ink-faint">
+                      未采集到监听端口
+                    </div>
+                  )}
+                </>
+              );
+              return serviceId && onOpenService ? (
+                <li key={serviceId}>
+                  <button
+                    type="button"
+                    onClick={() => onOpenService(serviceId)}
+                    title="查看服务监听详情"
+                    className={`w-full rounded-[8px] border px-2.5 py-1.5 text-left transition-colors ${
+                      primaryRank > 0
+                        ? 'border-brand/40 bg-brand-soft hover:bg-surface'
+                        : 'border-line-soft bg-elevated hover:border-brand/40 hover:bg-surface'
+                    }`}
+                  >
+                    {body}
+                  </button>
+                </li>
+              ) : (
+                <li
+                  key={serviceId ?? `${name}-${index}`}
+                  className={`rounded-[8px] border px-2.5 py-1.5 ${
+                    primaryRank > 0
+                      ? 'border-brand/40 bg-brand-soft'
+                      : 'border-line-soft bg-elevated'
+                  }`}
+                >
+                  {body}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Section>
 
       {topology.networkSegments.length > 0 && (
         <Section title={`网络接口 ${topology.networkSegments.length}`}>
@@ -953,6 +1049,22 @@ function endpointStrings(properties: Record<string, unknown>): string[] {
       `${String(item.protocol ?? 'tcp')}/${String(item.port ?? '')} ${String(item.address ?? '')}`.trim(),
     )
     .filter((label) => label.length > 0);
+}
+
+/** 单机服务清单里的监听端点：实例端点并集去重，按 `protocol/port address` 展示。 */
+function serviceEndpoints(service: HostTopologyDto['services'][number]): string[] {
+  const seen = new Set<string>();
+  const labels: string[] = [];
+  for (const item of service.instances ?? []) {
+    for (const endpoint of item.endpoints ?? []) {
+      if (!endpoint) continue;
+      const label = `${String(endpoint.protocol ?? 'tcp')}/${String(endpoint.port ?? '')} ${String(endpoint.address ?? '')}`.trim();
+      if (!label || seen.has(label)) continue;
+      seen.add(label);
+      labels.push(label);
+    }
+  }
+  return labels.sort();
 }
 
 function asNumber(value: unknown): number | null {

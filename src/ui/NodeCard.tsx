@@ -23,6 +23,8 @@ export type HostStats = {
   segments: number;
   processes: number;
   groups?: number;
+  /** 简化服务图没有进程汇总节点，第三格改显示服务数。 */
+  services?: number;
   arch?: string | null;
   scannedAt?: string | null;
 };
@@ -68,8 +70,11 @@ export default function NodeCard({
   onFocus,
   onHover,
 }: Props) {
+  const isPrimaryService =
+    node.objectKind === 'ServiceEntity' && Number(node.properties.primaryRank ?? 0) > 0;
   const className = [
     'node-card flex h-full w-full flex-col overflow-hidden rounded-xl border bg-surface text-left',
+    isPrimaryService ? 'node-card-primary' : '',
     selected ? 'node-card-selected' : '',
     dimmed ? 'node-card-dimmed' : '',
   ].join(' ');
@@ -247,6 +252,8 @@ function HostCard({
       : (stats?.scannedAt ?? null);
   const segments = stats?.segments ?? optionalNumber(node.properties, 'segmentCount');
   const processes = stats?.processes ?? optionalNumber(node.properties, 'processCount');
+  const thirdValue = stats?.services !== undefined ? stats.services : stats?.groups;
+  const thirdLabel = stats?.services !== undefined ? '服务' : '分组';
 
   return (
     <div className="flex h-full flex-col px-4 pb-3.5 pt-4">
@@ -288,7 +295,7 @@ function HostCard({
         <div className="atlas-grid grid-cols-3 gap-2 border-t border-line-soft pt-2.5">
           <HostStat value={segments} label="网段" />
           <HostStat value={processes} label="进程" />
-          <HostStat value={stats?.groups} label="分组" />
+          <HostStat value={thirdValue} label={thirdLabel} />
         </div>
         {telemetry ? (
           <div className="mt-1.5 flex items-center gap-2">
@@ -578,6 +585,10 @@ function RuntimeProcessCard({ node, status }: { node: HostProcessTopologyNode; s
 
 function ServiceCard({ node, status }: { node: HostProcessTopologyNode; status: NodeStatus }) {
   const instanceCount = numericProperty(node.properties, 'instanceCount');
+  const primaryRank = numericProperty(node.properties, 'primaryRank');
+  const primaryReasons = Array.isArray(node.properties.primaryReasons)
+    ? node.properties.primaryReasons.filter((item): item is string => typeof item === 'string')
+    : [];
   const name = String(node.properties.name ?? node.properties.serviceName ?? node.label);
   const endpoints = endpointLabels(node.properties);
 
@@ -618,6 +629,15 @@ function ServiceCard({ node, status }: { node: HostProcessTopologyNode; status: 
       ? `${instanceCount} 个实例`
       : '服务';
   const subtitleTitle = endpoints.map((endpoint) => endpoint.label).join(' · ') || subtitle;
+  const primaryTitle =
+    primaryRank && primaryRank > 0
+      ? [
+          `主服务 TOP${primaryRank}`,
+          primaryReasons.length > 0 ? primaryReasons.join(' · ') : null,
+        ]
+          .filter(Boolean)
+          .join('：')
+      : undefined;
 
   return (
     <div className="flex h-full items-center gap-2.5 px-3.5">
@@ -630,10 +650,21 @@ function ServiceCard({ node, status }: { node: HostProcessTopologyNode; status: 
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
-          <span className="truncate text-[12px] font-semibold leading-4 text-ink" title={name}>
+          <span
+            className="min-w-0 flex-1 truncate text-[12px] font-semibold leading-4 text-ink"
+            title={name}
+          >
             {name}
           </span>
           <StatusDot tone={status.tone} label={status.label} />
+          {primaryRank && primaryRank > 0 ? (
+            <span
+              className="shrink-0 rounded-[4px] bg-brand px-1.5 py-0.5 text-[8.5px] font-semibold leading-none text-white"
+              title={primaryTitle}
+            >
+              主服务 TOP{primaryRank}
+            </span>
+          ) : null}
         </div>
         <div
           className="mt-1 truncate font-mono text-[9.5px] leading-3 text-ink-mute"

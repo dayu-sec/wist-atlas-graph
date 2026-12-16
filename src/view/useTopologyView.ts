@@ -30,9 +30,9 @@ import type {
   NodeKind,
 } from '../types/domain';
 
-/** 一层下钻目标：主机 / 网段 / 服务。`path` 是它们的栈。 */
+/** 一层下钻目标：主机 / 主机服务简化图 / 网段 / 服务。`path` 是它们的栈。 */
 export type TopologyLevel = {
-  kind: 'host' | 'network' | 'service';
+  kind: 'host' | 'host-services' | 'network' | 'service';
   id: string;
   label: string;
 };
@@ -46,7 +46,11 @@ function levelLabel(kind: TopologyLevel['kind'], graph: HostProcessTopologyGraph
   if (kind === 'service') {
     return graph.nodes.find((node) => node.objectKind === 'ServiceEntity')?.label ?? '';
   }
-  return graph.nodes.find((node) => node.objectKind === 'HostInventory')?.label ?? '';
+  const hostLabel = graph.nodes.find((node) => node.objectKind === 'HostInventory')?.label ?? '';
+  if (kind === 'host-services') {
+    return hostLabel ? `${hostLabel} · 服务` : '服务';
+  }
+  return hostLabel;
 }
 
 /**
@@ -114,6 +118,8 @@ export type TopologyViewState = {
   agentCounts: { agent: number; none: number };
   /** 当前是不是「资产总览」（只有主机 + 共享网段）：只有这张图才有 Agent 过滤。 */
   isOverview: boolean;
+  /** 当前是不是「主机上的服务」简化图（主机 → 服务）。 */
+  isHostServices: boolean;
   /**
    * 当前「只看这个网段」的筛选：选中共享网段时设置，点空白 / Esc 清除。
    * `null` = 全景（不按网段收窄）。
@@ -166,6 +172,8 @@ export type TopologyViewState = {
   backToOverview: () => void;
   openNetwork: (segmentObjectId: string) => void;
   openService: (serviceObjectId: string) => void;
+  /** 切到 / 退出「主机上的服务」简化图。 */
+  openHostServices: (hostObjectId: string) => void;
   clearError: () => void;
 };
 
@@ -205,7 +213,8 @@ export function useTopologyView(options: TopologyViewOptions): TopologyViewState
   // 被依赖的是 is two primitives，不是数组（否则补上 label 也会触发重新拉图）。
   const lastKind = lastLevel?.kind ?? 'root';
   const lastId = lastLevel?.id ?? '';
-  const hostId = lastLevel?.kind === 'host' ? lastLevel.id : '';
+  const hostId =
+    lastLevel?.kind === 'host' || lastLevel?.kind === 'host-services' ? lastLevel.id : '';
   // 主动换层的计数器：目标没变（例如从网段视图回总览，本来就不在主机层）时也要真的重拉一次。
   const [reloadNonce, setReloadNonce] = useState(0);
   const [hosts, setHosts] = useState<HostSummaryDto[]>([]);
@@ -302,6 +311,10 @@ export function useTopologyView(options: TopologyViewOptions): TopologyViewState
       client.fetchHostProcessTopology(lastId).then(done);
       return;
     }
+    if (lastKind === 'host-services') {
+      client.fetchHostServicesTopology(lastId).then(done);
+      return;
+    }
     // 空路径 = 总览：后端把 first 快照当作整张资产图。
     client.fetchFirstHostProcessTopology().then(done);
   }, [client, dispatch, fixture, lastId, lastKind, reloadNonce, resetExpansion]);
@@ -358,6 +371,25 @@ export function useTopologyView(options: TopologyViewOptions): TopologyViewState
     setCardNodeId(null);
     setNetworkFocusId(null);
     setPath((current) => [...current, { kind: 'service', id: trimmed, label: '' }]);
+    setReloadNonce((current) => current + 1);
+  }, []);
+
+  /** 主机上的服务简化图：迭加在主机层上，再点一次退回完整拓扑。 */
+  const openHostServices = useCallback((hostObjectId: string) => {
+    const trimmed = hostObjectId.trim();
+    if (!trimmed) return;
+    setCardNodeId(null);
+    setNetworkFocusId(null);
+    setPath((current) => {
+      const last = current[current.length - 1];
+      if (last?.kind === 'host-services' && last.id === trimmed) {
+        return current.slice(0, -1);
+      }
+      if (last?.kind === 'host-services') {
+        return [...current.slice(0, -1), { kind: 'host-services', id: trimmed, label: '' }];
+      }
+      return [...current, { kind: 'host-services', id: trimmed, label: '' }];
+    });
     setReloadNonce((current) => current + 1);
   }, []);
 
@@ -742,8 +774,10 @@ export function useTopologyView(options: TopologyViewOptions): TopologyViewState
     state.hostTopology?.processGroups.length ??
     graphNodes.filter((node) => node.objectKind === 'ProcessGroup').length;
   const serviceCount =
-    state.hostTopology?.services.length ??
-    graphNodes.filter((node) => node.objectKind === 'ServiceEntity').length;
+    lastKind === 'host-services'
+      ? graphNodes.filter((node) => node.objectKind === 'ServiceEntity').length
+      : (state.hostTopology?.services.length ??
+        graphNodes.filter((node) => node.objectKind === 'ServiceEntity').length);
   const hostCount = Number(
     displayGraph?.metadata?.hostCount ??
       graphNodes.filter((node) => node.objectKind === 'HostInventory').length,
@@ -798,13 +832,14 @@ export function useTopologyView(options: TopologyViewOptions): TopologyViewState
     agentFilter: state.agentFilter,
     agentCounts,
     isOverview: overviewGraph,
+    isHostServices: lastKind === 'host-services',
     networkFocus,
     /** 从总览往下钻的路径（不含总览）：面包屑与主机选择器都用它。 */
     path,
     drilldown:
-      lastLevel && lastLevel.kind !== 'host'
+      lastLevel && (lastLevel.kind === 'network' || lastLevel.kind === 'service')
         ? {
-            kind: lastLevel.kind as 'network' | 'service',
+            kind: lastLevel.kind,
             id: lastLevel.id,
             label: lastLevel.label,
           }
@@ -842,6 +877,7 @@ export function useTopologyView(options: TopologyViewOptions): TopologyViewState
     closeCard,
     openNetwork,
     openService,
+    openHostServices,
     clearError: () => dispatch({ type: 'FETCH_GRAPH_ERROR', error: '' }),
   };
 }

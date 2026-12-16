@@ -4,6 +4,23 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.8.11] - 2026-12-16
+
+### Added
+
+- **主机服务简化图（主机 → 服务）**：新增 `isHostServicesGraph` 判定与
+  `fetchHostServices` / `fetchHostServicesTopology` 客户端方法；简化图在
+  `buildDisplayGraph` 中不走 TopN / 溢出节点，全部服务原样上画布。
+- **简化图专用版式**：主机在左，主服务 TOP3 按 `primaryRank` 单独一排置顶，
+  其余服务多列网格铺开并标注「主服务 / 其他服务 / 服务」。
+- **主服务展示**：服务卡与主机详情的「服务」区块展示主服务 TOPn 徽标、高亮与打分依据；
+  主机卡在简化图第三格显示服务数；主机详情列出去重服务、实例数、类型与监听端点。
+- **画布「服务」切换按钮**：在面包屑旁进入 / 退出主机服务简化图，简化图隐藏连线。
+
+### Changed
+
+- 完整主机图的服务 TopN 排序优先保留带 `primaryRank` 的主服务，避免主服务被挤出画布。
+
 ## [0.8.10] - 2026-12-15
 
 ### Added

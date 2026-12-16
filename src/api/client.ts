@@ -4,6 +4,7 @@ import type {
   HostProcessGroupsPageDto,
   HostProcessOverviewDto,
   HostProcessTopologyGraph,
+  HostServicesDto,
   HostTopologyDto,
   ServiceListDto,
 } from '../types/domain';
@@ -29,6 +30,7 @@ export type AtlasClientOptions = {
 
 export type AtlasClient = {
   fetchHostTopology: (hostId: string) => Promise<ApiResponse<HostTopologyDto>>;
+  fetchHostServices: (hostId: string) => Promise<ApiResponse<HostServicesDto>>;
   fetchFirstHostTopology: () => Promise<ApiResponse<HostTopologyDto>>;
   fetchHosts: () => Promise<ApiResponse<HostListDto>>;
   fetchServices: () => Promise<ApiResponse<ServiceListDto>>;
@@ -36,6 +38,7 @@ export type AtlasClient = {
   fetchServiceTopology: (serviceId: string) => Promise<ApiResponse<HostProcessTopologyGraph>>;
   fetchMockHostTopology: () => Promise<ApiResponse<HostProcessTopologyGraph>>;
   fetchHostProcessTopology: (hostId: string) => Promise<ApiResponse<HostProcessTopologyGraph>>;
+  fetchHostServicesTopology: (hostId: string) => Promise<ApiResponse<HostProcessTopologyGraph>>;
   fetchFirstHostProcessTopology: () => Promise<ApiResponse<HostProcessTopologyGraph>>;
   fetchHostProcessOverview: (
     hostId: string,
@@ -98,6 +101,7 @@ export function createAtlasClient(options: AtlasClientOptions = {}): AtlasClient
 
   return {
     fetchHostTopology: (hostId) => get<HostTopologyDto>(`/topology/host/${hostId}`),
+    fetchHostServices: (hostId) => get<HostServicesDto>(`/hosts/${hostId}/services`),
     fetchFirstHostTopology: () => get<HostTopologyDto>('/topology/host/first'),
     fetchHosts: () => get<HostListDto>('/hosts'),
     fetchServices: () => get<ServiceListDto>('/services'),
@@ -108,6 +112,8 @@ export function createAtlasClient(options: AtlasClientOptions = {}): AtlasClient
     fetchMockHostTopology: () => get<HostProcessTopologyGraph>('/__mock/topology/host'),
     fetchHostProcessTopology: (hostId) =>
       get<HostProcessTopologyGraph>(`/topology/host/${hostId}/processes`),
+    fetchHostServicesTopology: (hostId) =>
+      get<HostProcessTopologyGraph>(`/topology/host/${hostId}/services`),
     fetchFirstHostProcessTopology: () =>
       get<HostProcessTopologyGraph>('/topology/host/first/processes'),
     fetchHostProcessOverview: (hostId, topN = 12) =>
@@ -127,6 +133,8 @@ const defaultClient = createAtlasClient();
 
 export const fetchHostTopology: AtlasClient['fetchHostTopology'] = (hostId) =>
   defaultClient.fetchHostTopology(hostId);
+export const fetchHostServices: AtlasClient['fetchHostServices'] = (hostId) =>
+  defaultClient.fetchHostServices(hostId);
 export const fetchFirstHostTopology: AtlasClient['fetchFirstHostTopology'] = () =>
   defaultClient.fetchFirstHostTopology();
 export const fetchHosts: AtlasClient['fetchHosts'] = () => defaultClient.fetchHosts();
@@ -139,6 +147,8 @@ export const fetchMockHostTopology: AtlasClient['fetchMockHostTopology'] = () =>
   defaultClient.fetchMockHostTopology();
 export const fetchHostProcessTopology: AtlasClient['fetchHostProcessTopology'] = (hostId) =>
   defaultClient.fetchHostProcessTopology(hostId);
+export const fetchHostServicesTopology: AtlasClient['fetchHostServicesTopology'] = (hostId) =>
+  defaultClient.fetchHostServicesTopology(hostId);
 export const fetchFirstHostProcessTopology: AtlasClient['fetchFirstHostProcessTopology'] = () =>
   defaultClient.fetchFirstHostProcessTopology();
 export const fetchHostProcessOverview: AtlasClient['fetchHostProcessOverview'] = (hostId, topN) =>

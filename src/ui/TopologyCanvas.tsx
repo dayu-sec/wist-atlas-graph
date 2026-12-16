@@ -5,7 +5,7 @@ import coseBilkent from 'cytoscape-cose-bilkent';
 import type { HostProcessTopologyGraph, LayerKind, NodeKind } from '../index';
 import type { Theme } from '../index';
 import { graphToCyElements } from './graph-to-cy';
-import { buildSearchIndex } from '../index';
+import { buildSearchIndex, isHostServicesGraph } from '../index';
 import {
   computeFocusLayout,
   computeOverviewLayout,
@@ -61,6 +61,9 @@ type Props = {
   onRequestCenter?: (nodeId: string) => void;
   onOpenNetwork?: (segmentObjectId: string) => void;
   onOpenService?: (serviceObjectId: string) => void;
+  /** 主机节点：切到「只看服务」的简化图（再点一次回主机拓扑）。 */
+  onOpenHostServices?: (hostObjectId: string) => void;
+  hostServicesOnly?: boolean;
   /** 长按节点（默认 2s）→ 弹出详情悬浮卡。 */
   onLongPress?: (nodeId: string) => void;
   /** 悬浮卡开着时不再浮快捷操作：两个浮层会打架。 */
@@ -162,6 +165,11 @@ function buildCyStyle(theme: Theme) {
       selector: 'edge.muted',
       style: { opacity: 0.08 },
     },
+    {
+      // 主机服务简化图（主机 → 服务）：卡片网格本身就是阅读结构，连线只会添乱。
+      selector: 'edge.edge-hidden',
+      style: { display: 'none' },
+    },
   ] as cytoscape.StylesheetStyle[];
 }
 
@@ -199,6 +207,8 @@ export default function TopologyCanvas({
   onRequestCenter,
   onOpenNetwork,
   onOpenService,
+  onOpenHostServices,
+  hostServicesOnly = false,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const cyRef = useRef<Core | null>(null);
@@ -312,16 +322,30 @@ export default function TopologyCanvas({
     const hostCount = graph?.nodes.filter((node) => node.objectKind === 'HostInventory').length ?? 0;
     if (hostCount !== 1) return undefined;
     const summary = visibleGraph.nodes.find((node) => node.objectKind === 'ProcessSummary');
+    const hostNode = visibleGraph.nodes.find((node) => node.objectKind === 'HostInventory');
+    const visibleSegments = visibleGraph.nodes.filter(
+      (node) => node.objectKind === 'NetworkSegment',
+    ).length;
+    const propSegments = Number(hostNode?.properties.segmentCount ?? 0);
+    const visibleServices = visibleGraph.nodes.filter(
+      (node) => node.objectKind === 'ServiceEntity' && node.properties.collapsed !== true,
+    ).length;
     return {
-      segments: visibleGraph.nodes.filter((node) => node.objectKind === 'NetworkSegment').length,
+      segments: visibleSegments > 0 ? visibleSegments : propSegments,
       processes: Number(
-        visibleGraph.metadata?.processCount ?? summary?.properties.totalProcesses ?? 0,
+        visibleGraph.metadata?.processCount ??
+          summary?.properties.totalProcesses ??
+          hostNode?.properties.processCount ??
+          0,
       ),
-      groups: Number(summary?.properties.totalPrograms ?? 0),
+      groups: summary ? Number(summary.properties.totalPrograms ?? 0) : undefined,
+      // 简化服务图没有进程汇总节点，主机卡第三格显示服务数（0 个服务也要明确显示 0，
+      // 不能退回成「分组」）。
+      services: !summary && (visibleServices > 0 || hostServicesOnly) ? visibleServices : undefined,
       arch: hostArch ?? null,
       scannedAt: scannedAt ?? null,
     };
-  }, [graph, visibleGraph, scannedAt, hostArch]);
+  }, [graph, visibleGraph, scannedAt, hostArch, hostServicesOnly]);
 
   const statusByNodeId = useMemo(() => {
     const statuses = new Map<string, NodeStatus>();
@@ -521,6 +545,9 @@ export default function TopologyCanvas({
 
     cy.elements().remove();
     cy.add(graphToCyElements(current));
+    if (isHostServicesGraph(current)) {
+      cy.edges().addClass('edge-hidden');
+    }
 
     const focus =
       // 多主机先走总览网格：主机 + 共享网段，按画布宽高比铺开。
@@ -613,6 +640,13 @@ export default function TopologyCanvas({
         run: () => onOpenHost(selectedNode.objectId),
       });
     }
+    if (selectedNode.objectKind === 'HostInventory' && onOpenHostServices) {
+      actions.push({
+        id: 'open-host-services',
+        label: hostServicesOnly ? '返回主机拓扑' : '只看服务',
+        run: () => onOpenHostServices(selectedNode.objectId),
+      });
+    }
     if (selectedNode.objectKind === 'NetworkSegment' && onOpenNetwork) {
       actions.push({
         id: 'open-network',
@@ -643,7 +677,16 @@ export default function TopologyCanvas({
       });
     }
     return actions;
-  }, [selectedNode, onOpenHost, onOpenNetwork, onOpenService, onRequestCenter]);
+  }, [
+    selectedNode,
+    onOpenHost,
+    onOpenHostServices,
+    hostServicesOnly,
+    onOpenNetwork,
+    onOpenService,
+    onRequestCenter,
+    onLongPress,
+  ]);
 
   // 搜索：命中集合驱动卡片与连线同时变淡，避免「卡片亮了、线还在」。
   const matchedIds = useMemo(() => {

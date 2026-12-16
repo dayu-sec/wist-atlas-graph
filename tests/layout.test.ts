@@ -5,6 +5,7 @@ import {
   computeFocusLayout,
   computeOverviewLayout,
   computeRuntimeLayout,
+  isHostServicesGraph,
   PROCESS_GROUP_PREFIX,
   PROCESS_SUMMARY_PREFIX,
   SERVICE_OVERFLOW_PREFIX,
@@ -92,6 +93,34 @@ test('运行时版式：出现服务节点时当前退回兜底版式（记录�
   assert.equal(computeRuntimeLayout(source), null);
 });
 
+test('主机服务简化图：主服务单独一排置顶，其他服务网格铺开', () => {
+  const host = node('h1', 'HostInventory');
+  const nodes = [host];
+  const edges: HostProcessTopologyEdge[] = [];
+  for (let index = 0; index < 3; index += 1) {
+    const service = node(`primary:${index}`, 'ServiceEntity', { primaryRank: index + 1 });
+    nodes.push(service);
+    edges.push(edge('h1', service.id, 'host_service_assoc'));
+  }
+  for (let index = 0; index < 13; index += 1) {
+    const service = node(`other:${index}`, 'ServiceEntity', {});
+    nodes.push(service);
+    edges.push(edge('h1', service.id, 'host_service_assoc'));
+  }
+  const layout = computeFocusLayout(graph(nodes, edges));
+  assert.ok(layout);
+  assert.ok(layout.annotations.some((item) => item.text === '主服务' && item.count === 'TOP 3'));
+  assert.ok(layout.annotations.some((item) => item.text === '其他服务' && item.count === '13'));
+  for (let index = 0; index < 3; index += 1) {
+    assert.ok(layout.positions[`primary:${index}`].y < layout.positions['other:0'].y);
+  }
+  // 13 个其他服务不能排成一根长竖列：至少 3 列。
+  const otherXs = new Set(
+    Array.from({ length: 13 }, (_, index) => layout.positions[`other:${index}`].x),
+  );
+  assert.ok(otherXs.size >= 3, `其他服务列数 ${otherXs.size}`);
+});
+
 test('聚焦版式：一台主机 + 网段时成立，网段在主机左侧', () => {
   const host = node('h1', 'HostInventory');
   const segment = node('net1', 'NetworkSegment', { cidr: '10.0.0.0/24' });
@@ -102,6 +131,128 @@ test('聚焦版式：一台主机 + 网段时成立，网段在主机左侧', ()
   const layout = computeFocusLayout(source);
   assert.ok(layout);
   assert.ok(layout.positions.net1.x < layout.positions.h1.x);
+});
+
+test('显示图：主机服务简化图不走 TopN，全部服务原样上画布', () => {
+  const host = node('h1', 'HostInventory');
+  const nodes = [host];
+  const edges: HostProcessTopologyEdge[] = [];
+  for (let index = 0; index < 8; index += 1) {
+    const service = node(`service:${index}`, 'ServiceEntity', {
+      endpoints: [{ protocol: 'tcp', address: '0.0.0.0', port: 8000 + index }],
+      primaryRank: index < 3 ? index + 1 : undefined,
+    });
+    nodes.push(service);
+    edges.push(edge('h1', service.id, 'host_service_assoc'));
+  }
+  const source = graph(nodes, edges);
+  const display = buildDisplayGraph(source, new Set(), new Set(), new Set(), {}, {}, {}, {});
+  assert.ok(display);
+  const services = display.nodes.filter((item) => item.objectKind === 'ServiceEntity');
+  assert.equal(services.length, 8);
+  assert.equal(
+    services.find((item) => item.id.startsWith(SERVICE_OVERFLOW_PREFIX)),
+    undefined,
+  );
+  assert.equal(services.find((item) => item.id === 'service:0')?.properties.primaryRank, 1);
+});
+
+test('显示图：完整主机图里主服务优先占 TopN 名额', () => {
+  const host = node('h1', 'HostInventory');
+  const summary = node(`${PROCESS_SUMMARY_PREFIX}h1`, 'ProcessSummary', {
+    totalProcesses: 10,
+    totalPrograms: 1,
+  });
+  const nodes = [host, summary];
+  const edges: HostProcessTopologyEdge[] = [edge('h1', summary.id, 'host_process_assoc')];
+  // 一个没有端点的主服务 + 7 个对外监听服务：主服务必须留在画布上。
+  const primary = node('service:primary', 'ServiceEntity', { primaryRank: 1 });
+  nodes.push(primary);
+  edges.push(edge('h1', primary.id, 'host_service_assoc'));
+  for (let index = 0; index < 7; index += 1) {
+    const service = node(`service:${index}`, 'ServiceEntity', {
+      endpoints: [{ protocol: 'tcp', address: '0.0.0.0', port: 8000 + index }],
+    });
+    nodes.push(service);
+    edges.push(edge('h1', service.id, 'host_service_assoc'));
+  }
+  const display = buildDisplayGraph(
+    graph(nodes, edges),
+    new Set(),
+    new Set(),
+    new Set(),
+    {},
+    {},
+    {},
+    {},
+  );
+  assert.ok(display);
+  assert.ok(
+    display.nodes.some((item) => item.id === 'service:primary'),
+    '主服务不应被 TopN 挤出画布',
+  );
+  const overflow = display.nodes.find((item) => item.id.startsWith(SERVICE_OVERFLOW_PREFIX));
+  assert.ok(overflow);
+  assert.equal(overflow.properties.hiddenServices, 2);
+});
+
+test('主机服务简化图：主服务按 primaryRank 排序，无主服务时不出现主服务栏', () => {
+  const host = node('h1', 'HostInventory');
+  const nodes = [host];
+  const edges: HostProcessTopologyEdge[] = [];
+  for (const rank of [3, 1, 2]) {
+    const service = node(`primary:${rank}`, 'ServiceEntity', { primaryRank: rank });
+    nodes.push(service);
+    edges.push(edge('h1', service.id, 'host_service_assoc'));
+  }
+  const layout = computeFocusLayout(graph(nodes, edges));
+  assert.ok(layout);
+  assert.ok(layout.positions['primary:1'].x < layout.positions['primary:2'].x);
+  assert.ok(layout.positions['primary:2'].x < layout.positions['primary:3'].x);
+
+  const otherHost = node('h2', 'HostInventory');
+  const otherServices = [0, 1].map((index) => {
+    const service = node(`other:${index}`, 'ServiceEntity', {});
+    return service;
+  });
+  const otherLayout = computeFocusLayout(
+    graph(
+      [otherHost, ...otherServices],
+      otherServices.map((service) => edge('h2', service.id, 'host_service_assoc')),
+    ),
+  );
+  assert.ok(otherLayout);
+  assert.ok(otherLayout.annotations.some((item) => item.text === '服务' && item.count === '2'));
+  assert.ok(!otherLayout.annotations.some((item) => item.text === '主服务'));
+});
+
+test('主机服务简化图判定：只认单主机 + 服务 + host_service_assoc', () => {
+  const host = node('h1', 'HostInventory');
+  const service = node('s1', 'ServiceEntity', {});
+  const simplified = graph([host, service], [edge('h1', 's1', 'host_service_assoc')]);
+  assert.equal(isHostServicesGraph(simplified), true);
+
+  // 0 服务的边界：单主机无其他节点，仍按简化图原样返回（与主机图结果一致）。
+  const empty = graph([host], []);
+  assert.equal(isHostServicesGraph(empty), true);
+  assert.equal(
+    buildDisplayGraph(empty, new Set(), new Set(), new Set(), {}, {}, {}, {})?.nodes.length,
+    1,
+  );
+
+  // 多主机 / 带进程汇总 / 其它边型都不是简化图。
+  const twoHosts = graph(
+    [host, node('h2', 'HostInventory'), service],
+    [edge('h1', 's1', 'host_service_assoc')],
+  );
+  assert.equal(isHostServicesGraph(twoHosts), false);
+  const withSummary = graph(
+    [host, service, node(`${PROCESS_SUMMARY_PREFIX}h1`, 'ProcessSummary', {})],
+    [edge('h1', 's1', 'host_service_assoc')],
+  );
+  assert.equal(isHostServicesGraph(withSummary), false);
+  const otherEdge = graph([host, service], [edge('h1', 's1', 'host_process_assoc')]);
+  assert.equal(isHostServicesGraph(otherEdge), false);
 });
 
 test('显示图：服务走 TopN，超出部分收进溢出节点', () => {

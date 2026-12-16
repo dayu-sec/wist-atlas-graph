@@ -56,7 +56,12 @@ export function computeFocusLayout(graph: HostProcessTopologyGraph): FocusLayout
 
   const host = hosts[0];
   const leaves = graph.nodes.filter((node) => node.id !== host.id);
-  if (leaves.length === 0 || leaves.length > FOCUS_LEAF_LIMIT) return null;
+  if (leaves.length === 0) return null;
+  const hostServicesOnly =
+    leaves.every((node) => node.objectKind === 'ServiceEntity') &&
+    graph.edges.every((edge) => edge.edgeKind === 'host_service_assoc');
+  if (hostServicesOnly) return computeHostServicesLayout(host, leaves);
+  if (leaves.length > FOCUS_LEAF_LIMIT) return null;
 
   const degree = new Map<string, number>();
   const attachedToHost = new Set<string>();
@@ -129,7 +134,11 @@ export function computeFocusLayout(graph: HostProcessTopologyGraph): FocusLayout
         x: x - panelWidth / 2,
         y: -total / 2 - 36,
         width: panelWidth,
-        text: summary ? '运行时' : '关联对象',
+        text: summary
+          ? '运行时'
+          : right.every((node) => node.objectKind === 'ServiceEntity')
+            ? '服务'
+            : '关联对象',
         count: summary ? `${summaryCount(summary).toLocaleString('zh-CN')} 进程` : String(right.length),
       });
     } else {
@@ -152,6 +161,104 @@ export function computeFocusLayout(graph: HostProcessTopologyGraph): FocusLayout
 
   centerComposition(positions, annotations, graph);
   return { positions, annotations };
+}
+
+function isPrimaryService(node: HostProcessTopologyNode): boolean {
+  return Number(node.properties.primaryRank ?? 0) > 0;
+}
+
+/**
+ * 主机服务简化图的版式：主机在左；右侧分两层——「主服务 TOP3」单独一排置顶，
+ * 其余服务按较宽的网格铺开（而不是一根长竖列），重点和长尾一眼就能分开。
+ */
+function computeHostServicesLayout(
+  host: HostProcessTopologyNode,
+  services: HostProcessTopologyNode[],
+): FocusLayout {
+  const hostDims = nodeDims(host.objectKind);
+  const serviceDims = nodeDims('ServiceEntity');
+  const positions: Record<string, GraphPoint> = { [host.id]: { x: 0, y: 0 } };
+  const annotations: LaneAnnotation[] = [];
+
+  const primary = services
+    .filter(isPrimaryService)
+    .sort((a, b) => Number(a.properties.primaryRank) - Number(b.properties.primaryRank));
+  const others = services.filter((node) => !isPrimaryService(node));
+
+  const gapX = 16;
+  const gapY = 16;
+  const laneLeft = hostDims.width / 2 + LANE_GAP;
+  const primaryWidth =
+    primary.length > 0 ? primary.length * (serviceDims.width + gapX) - gapX : 0;
+  const othersColumns =
+    others.length === 0
+      ? 0
+      : others.length === 1
+        ? 1
+        : Math.min(5, Math.max(2, Math.ceil(Math.sqrt(others.length * 1.7))));
+  const othersRows =
+    othersColumns > 0 ? Math.ceil(others.length / othersColumns) : 0;
+  const othersWidth =
+    othersColumns > 0 ? othersColumns * (serviceDims.width + gapX) - gapX : 0;
+  const primaryHeight = primary.length > 0 ? serviceDims.height : 0;
+  const othersHeight =
+    othersRows > 0 ? othersRows * (serviceDims.height + gapY) - gapY : 0;
+  const sectionGap = primary.length > 0 && others.length > 0 ? 84 : 0;
+  const totalHeight = primaryHeight + sectionGap + othersHeight;
+  let cursorY = -totalHeight / 2;
+
+  if (primary.length > 0) {
+    primary.forEach((node, index) => {
+      positions[node.id] = {
+        x: laneLeft + index * (serviceDims.width + gapX) + serviceDims.width / 2,
+        y: cursorY + serviceDims.height / 2,
+      };
+    });
+    annotations.push({
+      id: 'lane-primary-services',
+      x: laneLeft,
+      y: cursorY - 36,
+      width: primaryWidth,
+      text: '主服务',
+      count: `TOP ${primary.length}`,
+    });
+    cursorY += primaryHeight + sectionGap;
+  }
+
+  if (others.length > 0) {
+    others.forEach((node, index) => {
+      const column = index % othersColumns;
+      const row = Math.floor(index / othersColumns);
+      positions[node.id] = {
+        x: laneLeft + column * (serviceDims.width + gapX) + serviceDims.width / 2,
+        y: cursorY + row * (serviceDims.height + gapY) + serviceDims.height / 2,
+      };
+    });
+    annotations.push({
+      id: 'lane-other-services',
+      x: laneLeft,
+      y: cursorY - 36,
+      width: Math.max(othersWidth, primaryWidth),
+      text: primary.length > 0 ? '其他服务' : '服务',
+      count: String(others.length),
+    });
+  }
+
+  centerComposition(positions, annotations, graphWithNodes(services, host));
+  return { positions, annotations };
+}
+
+/** centerComposition 只需要可查对象类型；避免为简化图再构造一份完整 graph。 */
+function graphWithNodes(
+  services: HostProcessTopologyNode[],
+  host: HostProcessTopologyNode,
+): HostProcessTopologyGraph {
+  const nodes = [host, ...services];
+  return {
+    nodes,
+    edges: [],
+    metadata: { queryTime: '' },
+  };
 }
 
 /**
@@ -536,7 +643,11 @@ function placeRightLaneGrid(
     x: laneLeft,
     y: -laneHeight / 2 - 36,
     width: laneWidth,
-    text: summary ? '运行时与服务' : '关联对象',
+    text: summary
+      ? '运行时与服务'
+      : others.every((node) => node.objectKind === 'ServiceEntity')
+        ? '服务'
+        : '关联对象',
     count: summary ? `${summaryCount(summary).toLocaleString('zh-CN')} 进程` : String(others.length),
   });
 }

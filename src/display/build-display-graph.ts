@@ -46,6 +46,9 @@ export function buildDisplayGraph(
   const serviceFocus = findServiceFocus(source);
   if (serviceFocus) return buildServiceFocusDisplay(source, serviceFocus.id);
 
+  // 主机服务简化图（主机 → 服务）：整张图就是主题，不套 TopN / 溢出节点。
+  if (isHostServicesGraph(source)) return source;
+
   // 多主机 = 资产总览。主机内部的细节（运行时 / 分组 / 服务 / 容器）一张卡都不放，
   // 只保留「被两台以上主机共享」的网段 —— 主机自己的接口不构成总览信息。
   if (source.nodes.filter((node) => node.objectKind === 'HostInventory').length > 1) {
@@ -317,21 +320,28 @@ export function buildDisplayGraph(
     if (serviceEdges.length === 0) continue;
 
     // 画布是概览，不是清单：只放最值得看的几个，剩下的收进溢出节点。
-    // 排序按「对外暴露的端点数」优先（0.0.0.0 / ::）—— 监听在回环上的服务再重要，
-    // 也不如一个对外开的端口值得占画布。
+    // 主服务（后端标了 primaryRank 的 TOP3）优先占位，其次按「对外暴露的端点数」
+    // （0.0.0.0 / ::）—— 监听在回环上的服务再重要，也不如一个对外开的端口值得占画布。
     const ranked = [...serviceEdges].sort((left, right) => {
-      const leftRank = serviceExposureRank(nodesById.get(left.target));
-      const rightRank = serviceExposureRank(nodesById.get(right.target));
+      const leftNode = nodesById.get(left.target);
+      const rightNode = nodesById.get(right.target);
+      const leftPrimary = Number(leftNode?.properties.primaryRank ?? 0);
+      const rightPrimary = Number(rightNode?.properties.primaryRank ?? 0);
+      if (leftPrimary > 0 && rightPrimary > 0 && leftPrimary !== rightPrimary) {
+        return leftPrimary - rightPrimary;
+      }
+      if ((leftPrimary > 0) !== (rightPrimary > 0)) {
+        return leftPrimary > 0 ? -1 : 1;
+      }
+      const leftRank = serviceExposureRank(leftNode);
+      const rightRank = serviceExposureRank(rightNode);
       if (rightRank.external !== leftRank.external) {
         return rightRank.external - leftRank.external;
       }
       if (rightRank.total !== leftRank.total) {
         return rightRank.total - leftRank.total;
       }
-      return (nodesById.get(left.target)?.label ?? '').localeCompare(
-        nodesById.get(right.target)?.label ?? '',
-        'en',
-      );
+      return (leftNode?.label ?? '').localeCompare(rightNode?.label ?? '', 'en');
     });
 
     const expanded = expandedServices.has(hostNodeId);
@@ -439,6 +449,15 @@ function buildOverviewDisplay(source: HostProcessTopologyGraph): HostProcessTopo
   }
 
   return { nodes, edges, metadata: source.metadata };
+}
+
+export function isHostServicesGraph(graph: HostProcessTopologyGraph): boolean {
+  const hosts = graph.nodes.filter((node) => node.objectKind === 'HostInventory');
+  if (hosts.length !== 1) return false;
+  if (graph.nodes.some((node) => node.objectKind !== 'HostInventory' && node.objectKind !== 'ServiceEntity')) {
+    return false;
+  }
+  return graph.edges.every((edge) => edge.edgeKind === 'host_service_assoc');
 }
 
 /**

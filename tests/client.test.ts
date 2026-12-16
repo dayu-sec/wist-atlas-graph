@@ -55,9 +55,13 @@ test('客户端：路径参数按契约拼接', async () => {
 
   await client.fetchHostProcessOverview('uuid-1', 12);
   await client.fetchHostProcessGroupsPage('uuid-1', 20, 40);
+  await client.fetchHostServices('uuid-1');
+  await client.fetchHostServicesTopology('uuid-1');
 
   assert.deepEqual(urls, [
     '/api/topology/host/uuid-1/process-overview?top_n=12',
     '/api/topology/host/uuid-1/process-groups?limit=20&offset=40',
+    '/api/hosts/uuid-1/services',
+    '/api/topology/host/uuid-1/services',
   ]);
 });

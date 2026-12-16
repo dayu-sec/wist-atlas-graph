@@ -102,15 +102,29 @@ export type HostProcessGroupDto = {
   stateSummary: ProcessStateCountDto[];
 };
 
+export type HostTopologyServiceEndpoint = {
+  protocol: string;
+  address: string;
+  port: number;
+};
+
 export type HostTopologyServiceInstance = {
   instance: Record<string, unknown>;
   bindings: Record<string, unknown>[];
   processes: Record<string, unknown>[];
+  /** 这个实例当前实际监听的地址（InstEp）；旧后端可能不带这个字段。 */
+  endpoints?: HostTopologyServiceEndpoint[];
 };
 
 export type HostTopologyService = {
   service: Record<string, unknown>;
   instances: HostTopologyServiceInstance[];
+  /** 主服务 TOP1..3；非主服务不返回该字段。 */
+  primary_rank?: number;
+  /** 主服务打分（所有服务都有）。 */
+  primary_score?: number;
+  /** 打分依据（空时省略）。 */
+  primary_reasons?: string[];
 };
 
 export type HostTopologyDto = {
@@ -124,6 +138,13 @@ export type HostTopologyDto = {
   /** 嵌套的 domain 对象保持 snake_case（与 services 一致）。 */
   containers: HostContainerDto[];
   assignments: Record<string, unknown>[];
+  generatedAt: string;
+};
+
+/** `GET /api/hosts/{id}/services`：单机服务清单（含实例与监听端点）。 */
+export type HostServicesDto = {
+  host: HostTopologyHost;
+  services: HostTopologyService[];
   generatedAt: string;
 };
 

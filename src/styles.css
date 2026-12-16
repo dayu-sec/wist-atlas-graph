@@ -274,6 +274,18 @@
   box-shadow: var(--card-shadow-selected);
 }
 
+/* 重点服务：主服务 TOP3 单独一排，卡片用品牌色描边 + 浅色底，与长尾一眼区分开。 */
+.atlas-graph-root .node-card-primary {
+  background: color-mix(in srgb, var(--color-brand) 5%, var(--card-bg));
+  border-color: color-mix(in srgb, var(--color-brand) 45%, var(--card-border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-brand) 12%, transparent), var(--card-shadow);
+}
+
+.atlas-graph-root .node-card-primary::before {
+  background: linear-gradient(90deg, transparent, var(--color-brand), transparent);
+  opacity: 0.55;
+}
+
 /* 详情悬浮卡：用与「选中节点」同一套光边 ——
    既说明「这张卡是从那颗节点弹出来的」，也让它在画布上能立住（否则就是一块普通面板）。 */
 .atlas-graph-root .node-detail-card {
@@ -297,6 +309,12 @@
   border: 1px solid var(--float-border);
   box-shadow: var(--float-shadow);
   backdrop-filter: blur(8px);
+}
+
+.atlas-graph-root .floating-bar[data-active="true"] {
+  background: var(--color-brand-soft);
+  border-color: var(--color-brand-line);
+  color: var(--color-brand-strong);
 }
 
 /* 状态点：颜色 + 一圈光晕，浅/深色都由令牌决定 */
