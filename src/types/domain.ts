@@ -127,6 +127,49 @@ export type HostTopologyService = {
   primary_reasons?: string[];
 };
 
+/** 主机暴露面扩展事实的一条监听记录（`exposureFact.listeners[]`，snake_case）。 */
+export type ExposureListenerFact = {
+  proto: string;
+  address: string;
+  port: number;
+  bind_scope: string;
+  uid?: number | null;
+  pids?: number[];
+  process_names?: string[];
+};
+
+/** 主机暴露面扩展事实的一条可达性实测（`exposureFact.reachability[]`）。 */
+export type ExposureReachabilityFact = {
+  vantage_id: string;
+  vantage_kind?: string | null;
+  lighthouse_id?: string | null;
+  proto: string;
+  family: string;
+  port: number;
+  /** `reachable` / `refused` / `timeout` / `unreachable` / `unknown`。 */
+  outcome: string;
+  observed_source_ip?: string | null;
+  egress_attribution?: string | null;
+  binding_outcome?: string | null;
+  binding_port?: number | null;
+};
+
+/** 最近一次暴露面调查的扩展事实（`wist.extfact.exposure/v1` 入库后的最新快照）。 */
+export type HostExposureFact = {
+  host_id: string;
+  tenant_id: string;
+  /** 网关管理面声明的网络暴露等级（0 互联网 / 1 办公网 / 2 受限内网 / 3 隔离）；未设置时 null/缺失。 */
+  network_exposure_level?: number | null;
+  /** 声明映射的威胁等级：`high` / `medium` / `low` / `none` / `unknown`。 */
+  threat_level: string;
+  listeners: ExposureListenerFact[];
+  reachability: ExposureReachabilityFact[];
+  observed_at: string;
+  command_id: string;
+  topic: string;
+  source_name: string;
+};
+
 export type HostTopologyDto = {
   host: HostTopologyHost;
   latestRuntime?: Record<string, unknown> | null;
@@ -137,6 +180,8 @@ export type HostTopologyDto = {
   services: HostTopologyService[];
   /** 嵌套的 domain 对象保持 snake_case（与 services 一致）。 */
   containers: HostContainerDto[];
+  /** 最近一次暴露面调查的扩展事实；没调查过的主机不返回该字段。 */
+  exposureFact?: HostExposureFact | null;
   assignments: Record<string, unknown>[];
   generatedAt: string;
 };

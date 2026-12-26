@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react';
 import type {
+  HostExposureFact,
   HostProcessTopologyGraph,
   HostProcessTopologyNode,
   HostTopologyDto,
@@ -10,13 +11,24 @@ import { hasAgentd } from '../index';
 import { formatAddressFamily, parseTopPrograms } from '../index';
 import { basename, formatCount, formatRelative, truncate } from '../index';
 import { formatMbps, type NodeTelemetry } from '../index';
+import {
+  EXPOSURE_ATTRIBUTION_LABELS,
+  EXPOSURE_LEVEL_LABELS,
+  EXPOSURE_OUTCOME_META,
+  EXPOSURE_SCOPE_LABELS,
+  EXPOSURE_SCOPE_ORDER,
+  EXPOSURE_THREAT_META,
+} from '../index';
 import type { NodeStatus } from '../index';
-import { ArrowRightIcon, CenterIcon, CloseIcon, FocusIcon, KindGlyph } from './icons';
+import { ArrowRightIcon, CenterIcon, ChevronRight, CloseIcon, FocusIcon, KindGlyph } from './icons';
 import Sparkline from './Sparkline';
 import { StatusPill } from './StatusDot';
 
 /** 容器详情里最多列多少个进程。节点上几十个进程是常态，面板不是清单。 */
 const CONTAINER_PROCESS_LIMIT = 8;
+/** 主机详情里暴露面监听的展示上限（完整集合看接口返回）。 */
+const EXPOSURE_LISTENER_LIMIT = 12;
+const EXPOSURE_REACHABILITY_LIMIT = 12;
 
 type Props = {
   node: HostProcessTopologyNode | null;
@@ -27,7 +39,6 @@ type Props = {
   onClose: () => void;
   /** 把当前卡片放回画布中心（详情抽屉会盖住右侧，居中要按抽屉宽度让位）。 */
   onCenter?: () => void;
-  onExpand: (nodeId: string) => void;
   /** 网段节点：切到「这个网段里有哪些机器」。 */
   onOpenNetwork?: (segmentObjectId: string) => void;
   /** 服务节点：切到「这个服务跑在哪些主机上」。 */
@@ -54,7 +65,6 @@ export default function NodeDetailPanel({
   loadedProcessGroups,
   onClose,
   onCenter,
-  onExpand,
   onOpenNetwork,
   onOpenService,
   onFocusHost,
@@ -143,11 +153,7 @@ export default function NodeDetailPanel({
         ) : node.objectKind === 'ContainerRuntime' ? (
           <ContainerDetail node={node} graph={graph} hostTopology={hostTopology} />
         ) : node.objectKind === 'ProcessSummary' ? (
-          <RuntimeDetail
-            node={node}
-            expanded={Boolean(graph?.nodes.some((item) => item.objectKind === 'ProcessGroup'))}
-            onExpand={() => onExpand(node.id)}
-          />
+          <RuntimeDetail node={node} />
         ) : node.objectKind === 'ProcessGroup' ? (
           <ProcessGroupDetail
             node={node}
@@ -210,7 +216,7 @@ function DrillButton({ children, onClick }: { children: React.ReactNode; onClick
  * 详情面板顶部的遥测区：主机/网段给吞吐，运行时给进程状态分布和趋势。
  * 没有遥测时只留一行说明，不画空图。
  */
-function TelemetrySection({
+export function TelemetrySection({
   node,
   telemetry,
   demo,
@@ -297,76 +303,126 @@ function TelemetrySection({
   );
 }
 
-function HostDetail({
+export function HostDetail({
   topology,
   node,
   onOpenService,
+  /** 宽版（主机页下方常驻块）：两列卡片布局；默认窄版给悬浮详情卡用。 */
+  wide = false,
 }: {
   topology: HostTopologyDto
   /** 节点的 `properties` 里带端侧标记（`agentd` / `agentdHealth` / `agentdObservedAt`）。 */
   node: HostProcessTopologyNode
   onOpenService?: (serviceObjectId: string) => void
+  wide?: boolean
 }) {
   const os = [topology.host.osName, topology.host.osVersion].filter(Boolean).join(' ');
   const containers = topology.containers ?? [];
   const services = topology.services ?? [];
+  const segments = topology.networkSegments ?? [];
+  const processGroups = topology.processGroups ?? [];
 
-  return (
-    <div className="space-y-5">
-      <Section title="资产">
-        <Field label="系统">{os || '未采集'}</Field>
-        <Field label="架构">{topology.host.arch ?? '未采集'}</Field>
-        <Field label="机器 ID">
-          <span className="font-mono text-[10px] break-all">{topology.host.machineId ?? '—'}</span>
-        </Field>
-        <Field label="云实例">
-          {topology.host.cloudInstanceId ? (
-            <span className="font-mono text-[10px] break-all">
-              {topology.host.cloudInstanceId}
-              {topology.host.cloudAccount ? (
-                <span className="text-ink-faint"> · {topology.host.cloudAccount}</span>
-              ) : null}
-            </span>
-          ) : (
-            '未归并到云账号'
-          )}
-        </Field>
-      </Section>
+  const basicSection = (
+    <Section title="基本信息">
+      <Field label="系统">{os || '未采集'}</Field>
+      <Field label="架构">{topology.host.arch ?? '未采集'}</Field>
+      <Field label="机器 ID">
+        <span className="font-mono text-[10px] break-all">{topology.host.machineId ?? '—'}</span>
+      </Field>
+      <Field label="云实例">
+        {topology.host.cloudInstanceId ? (
+          <span className="font-mono text-[10px] break-all">
+            {topology.host.cloudInstanceId}
+            {topology.host.cloudAccount ? (
+              <span className="text-ink-faint"> · {topology.host.cloudAccount}</span>
+            ) : null}
+          </span>
+        ) : (
+          '未归并到云账号'
+        )}
+      </Field>
+      <Field label="端侧">
+        {hasAgentd(node) ? (
+          <span>
+            agentd
+            {typeof node.properties.agentdHealth === 'string' ? (
+              <span className="text-ink-faint"> · {node.properties.agentdHealth}</span>
+            ) : null}
+            {typeof node.properties.agentdObservedAt === 'string' ? (
+              <span className="text-ink-faint">
+                {' '}
+                · 最近 {formatRelative(node.properties.agentdObservedAt)}
+              </span>
+            ) : null}
+          </span>
+        ) : (
+          <span className="text-ink-faint">未检测到 agentd（只有云采集）</span>
+        )}
+      </Field>
+    </Section>
+  );
 
-      <Section title="采集">
-        <Field label="端侧">
-          {hasAgentd(node) ? (
-            <span>
-              agentd
-              {typeof node.properties.agentdHealth === 'string' ? (
-                <span className="text-ink-faint"> · {node.properties.agentdHealth}</span>
-              ) : null}
-              {typeof node.properties.agentdObservedAt === 'string' ? (
-                <span className="text-ink-faint">
-                  {' '}
-                  · 最近 {formatRelative(node.properties.agentdObservedAt)}
+  const scaleSection = (
+    <Section title="规模">
+      <div className="atlas-grid grid-cols-2 gap-2">
+        <Metric label="网段" value={segments.length} />
+        <Metric label="进程" value={topology.processes.length} />
+        <Metric label="容器" value={containers.length} />
+        <Metric label="服务" value={services.length} />
+      </div>
+    </Section>
+  );
+
+  const exposureSection = (
+    <Section title="暴露面">
+      <ExposureDetail exposure={topology.exposureFact} wide={wide} />
+    </Section>
+  );
+
+  const interfacesSection = (
+    <FoldSection title={`网络接口（${segments.length}）`} defaultOpen>
+      {segments.length === 0 ? (
+        <p className="text-[11px] text-ink-faint">没有采集到网络接口</p>
+      ) : (
+        <ul className={wide ? 'atlas-grid grid-cols-2 gap-1.5' : 'space-y-1'}>
+          {segments.map((segment, index) => {
+            const name = String(segment.name ?? segment.cidr ?? '-');
+            const family = formatAddressFamily(segment.address_family);
+            return (
+              <li
+                key={`${String(segment.network_segment_id ?? index)}`}
+                className="flex items-center justify-between gap-2 rounded-[8px] bg-elevated px-2.5 py-1.5"
+              >
+                <span className="truncate font-mono text-[10.5px] text-ink-soft" title={name}>
+                  {truncate(name, 30)}
                 </span>
-              ) : null}
-            </span>
-          ) : (
-            <span className="text-ink-faint">未检测到 agentd（只有云采集）</span>
-          )}
-        </Field>
-      </Section>
+                {family && (
+                  <span className="shrink-0 text-[9px] font-medium uppercase tracking-[0.06em] text-ink-faint">
+                    {family}
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </FoldSection>
+  );
 
-      <Section title="规模">
-        <div className="atlas-grid grid-cols-2 gap-2">
-          <Metric label="网段" value={topology.networkSegments.length} />
-          <Metric label="进程" value={topology.processes.length} />
-          <Metric label="容器" value={containers.length} />
-          <Metric label="服务" value={services.length} />
-        </div>
-      </Section>
-
-      {containers.length > 0 && (
-        <Section title={`容器（${containers.length}）`}>
-          <ul className="space-y-1.5">
-            {containers.map((container) => (
+  const containersSection = (
+    <FoldSection title={`容器（${containers.length}）`} defaultOpen>
+      {containers.length === 0 ? (
+        <p className="text-[11px] text-ink-faint">没有采集到这个主机上的容器</p>
+      ) : (
+        <ul className={wide ? 'atlas-grid grid-cols-2 gap-1.5' : 'space-y-1.5'}>
+          {containers.map((container) => {
+            const shortId = container.container_id.slice(0, 12);
+            const rawName = container.container_name ?? container.container_id;
+            const title = container.pod_name ?? (rawName.length > 24 ? shortId : rawName);
+            const meta = [container.k8s_namespace, container.runtime_type]
+              .filter(Boolean)
+              .join(' · ');
+            return (
               <li
                 key={container.container_id}
                 className="rounded-[8px] border border-line-soft bg-elevated px-2.5 py-1.5"
@@ -374,174 +430,187 @@ function HostDetail({
                 <div className="flex items-baseline justify-between gap-2">
                   <span
                     className="truncate text-[11px] font-medium text-ink-soft"
-                    title={container.container_name ?? container.container_id}
+                    title={container.pod_name ?? rawName}
                   >
-                    {container.container_name ?? container.container_id.slice(0, 12)}
+                    {title}
                   </span>
-                  <span className="shrink-0 font-mono text-[9.5px] text-ink-faint">
-                    {container.runtime_type}
+                  <span
+                    className="shrink-0 font-mono text-[9.5px] text-ink-faint"
+                    title={container.container_id}
+                  >
+                    {title === shortId ? container.runtime_type : shortId}
                   </span>
                 </div>
-                {container.image_ref && (
+                {meta ? (
+                  <div className="mt-0.5 truncate text-[9.5px] leading-3 text-ink-mute">{meta}</div>
+                ) : null}
+                {container.image_ref ? (
                   <div
-                    className="mt-0.5 truncate font-mono text-[9.5px] leading-3 text-ink-mute"
+                    className="mt-0.5 truncate font-mono text-[9.5px] leading-3 text-ink-faint"
                     title={container.image_ref}
                   >
                     {container.image_ref}
                   </div>
-                )}
-                {container.pod_name && (
-                  <div className="mt-0.5 truncate text-[9.5px] leading-3 text-ink-faint">
-                    {container.k8s_namespace ? `${container.k8s_namespace} / ` : ''}
-                    {container.pod_name}
-                  </div>
-                )}
+                ) : null}
               </li>
-            ))}
-          </ul>
-        </Section>
+            );
+          })}
+        </ul>
       )}
+    </FoldSection>
+  );
 
-      <Section title={`服务（${services.length}）`}>
-        {services.length === 0 ? (
-          <p className="text-[11px] text-ink-faint">没有采集到这个主机上的服务</p>
-        ) : (
-          <ul className="space-y-1.5">
-            {services.map((item, index) => {
-              const serviceId = asString(item.service?.service_id);
-              const name = asString(item.service?.name) ?? '未命名服务';
-              const serviceType = asString(item.service?.service_type);
-              const endpoints = serviceEndpoints(item);
-              const instanceCount = item.instances?.length ?? 0;
-              const primaryRank = typeof item.primary_rank === 'number' ? item.primary_rank : 0;
-              const primaryReasons = Array.isArray(item.primary_reasons)
-                ? item.primary_reasons.filter(
-                    (reason): reason is string => typeof reason === 'string',
-                  )
-                : [];
-              const primaryTitle =
-                primaryRank > 0
-                  ? [
-                      `主服务 TOP${primaryRank}`,
-                      primaryReasons.length > 0 ? primaryReasons.join(' · ') : null,
-                    ]
-                      .filter(Boolean)
-                      .join('：')
-                  : undefined;
-              const body = (
-                <>
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <span className="truncate text-[11px] font-medium text-ink-soft" title={name}>
-                        {name}
-                      </span>
-                      {primaryRank > 0 ? (
-                        <span
-                          className="shrink-0 rounded-[4px] bg-brand px-1.5 py-0.5 text-[8.5px] font-semibold leading-none text-white"
-                          title={primaryTitle}
-                        >
-                          主服务 TOP{primaryRank}
-                        </span>
-                      ) : null}
-                    </div>
-                    <span className="shrink-0 text-[9.5px] text-ink-faint">
-                      {instanceCount > 0 ? `${instanceCount} 个实例` : '无实例'}
+  const servicesSection = (
+    <FoldSection title={`服务（${services.length}）`} defaultOpen>
+      {services.length === 0 ? (
+        <p className="text-[11px] text-ink-faint">没有采集到这个主机上的服务</p>
+      ) : (
+        <ul className={wide ? 'atlas-grid grid-cols-2 gap-1.5' : 'space-y-1.5'}>
+          {services.map((item, index) => {
+            const serviceId = asString(item.service?.service_id);
+            const name = asString(item.service?.name) ?? '未命名服务';
+            const serviceType = asString(item.service?.service_type);
+            const endpoints = serviceEndpoints(item);
+            const instanceCount = item.instances?.length ?? 0;
+            const primaryRank = typeof item.primary_rank === 'number' ? item.primary_rank : 0;
+            const primaryReasons = Array.isArray(item.primary_reasons)
+              ? item.primary_reasons.filter((reason): reason is string => typeof reason === 'string')
+              : [];
+            const primaryTitle =
+              primaryRank > 0
+                ? [
+                    `主服务 TOP${primaryRank}`,
+                    primaryReasons.length > 0 ? primaryReasons.join(' · ') : null,
+                  ]
+                    .filter(Boolean)
+                    .join('：')
+                : undefined;
+            const body = (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate text-[11px] font-medium text-ink-soft" title={name}>
+                      {name}
                     </span>
+                    {primaryRank > 0 ? (
+                      <span
+                        className="shrink-0 rounded-[4px] bg-brand px-1.5 py-0.5 text-[8.5px] font-semibold leading-none text-white"
+                        title={primaryTitle}
+                      >
+                        主服务 TOP{primaryRank}
+                      </span>
+                    ) : null}
                   </div>
-                  {serviceType ? (
-                    <div className="mt-0.5 text-[9.5px] leading-3 text-ink-faint">{serviceType}</div>
-                  ) : null}
-                  {endpoints.length > 0 ? (
-                    <div className="mt-0.5 font-mono text-[9.5px] leading-3 text-ink-mute">
-                      {endpoints.join(' · ')}
-                    </div>
-                  ) : (
-                    <div className="mt-0.5 text-[9.5px] leading-3 text-ink-faint">
-                      未采集到监听端口
-                    </div>
-                  )}
-                </>
-              );
-              return serviceId && onOpenService ? (
-                <li key={serviceId}>
-                  <button
-                    type="button"
-                    onClick={() => onOpenService(serviceId)}
-                    title="查看服务监听详情"
-                    className={`w-full rounded-[8px] border px-2.5 py-1.5 text-left transition-colors ${
-                      primaryRank > 0
-                        ? 'border-brand/40 bg-brand-soft hover:bg-surface'
-                        : 'border-line-soft bg-elevated hover:border-brand/40 hover:bg-surface'
-                    }`}
-                  >
-                    {body}
-                  </button>
-                </li>
-              ) : (
-                <li
-                  key={serviceId ?? `${name}-${index}`}
-                  className={`rounded-[8px] border px-2.5 py-1.5 ${
+                  <span className="shrink-0 text-[9.5px] text-ink-faint">
+                    {instanceCount > 0 ? `${instanceCount} 个实例` : '无实例'}
+                  </span>
+                </div>
+                {serviceType ? (
+                  <div className="mt-0.5 text-[9.5px] leading-3 text-ink-faint">{serviceType}</div>
+                ) : null}
+                {endpoints.length > 0 ? (
+                  <div className="mt-0.5 font-mono text-[9.5px] leading-3 text-ink-mute">
+                    {endpoints.join(' · ')}
+                  </div>
+                ) : (
+                  <div className="mt-0.5 text-[9.5px] leading-3 text-ink-faint">未采集到监听端口</div>
+                )}
+              </>
+            );
+            return serviceId && onOpenService ? (
+              <li key={serviceId}>
+                <button
+                  type="button"
+                  onClick={() => onOpenService(serviceId)}
+                  title="查看服务监听详情"
+                  className={`w-full rounded-[8px] border px-2.5 py-1.5 text-left transition-colors ${
                     primaryRank > 0
-                      ? 'border-brand/40 bg-brand-soft'
-                      : 'border-line-soft bg-elevated'
+                      ? 'border-brand/40 bg-brand-soft hover:bg-surface'
+                      : 'border-line-soft bg-elevated hover:border-brand/40 hover:bg-surface'
                   }`}
                 >
                   {body}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </Section>
-
-      {topology.networkSegments.length > 0 && (
-        <Section title={`网络接口 ${topology.networkSegments.length}`}>
-          <ul className="space-y-1">
-            {topology.networkSegments.map((segment, index) => {
-              const name = String(segment.name ?? segment.cidr ?? '-');
-              const family = formatAddressFamily(segment.address_family);
-              return (
-                <li
-                  key={`${String(segment.network_segment_id ?? index)}`}
-                  className="flex items-center justify-between gap-2 rounded-[8px] bg-elevated px-2.5 py-1.5"
-                >
-                  <span className="truncate font-mono text-[10.5px] text-ink-soft" title={name}>
-                    {truncate(name, 30)}
-                  </span>
-                  {family && (
-                    <span className="shrink-0 text-[9px] font-medium uppercase tracking-[0.06em] text-ink-faint">
-                      {family}
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </Section>
-      )}
-
-      {topology.processGroups.length > 0 && (
-        <Section title="进程分组 Top 5">
-          <ul className="space-y-1.5">
-            {topology.processGroups.slice(0, 5).map((group, index) => (
-              <li key={`${String(group.display_name)}-${index}`} className="flex items-baseline justify-between gap-2">
-                <span className="truncate text-[11px] text-ink-soft" title={String(group.display_name)}>
-                  {String(group.display_name ?? '-')}
-                </span>
-                <span className="tnum shrink-0 text-[10.5px] text-ink-faint">
-                  {String(group.process_count ?? '-')}
-                </span>
+                </button>
               </li>
-            ))}
-          </ul>
-        </Section>
+            ) : (
+              <li
+                key={serviceId ?? `${name}-${index}`}
+                className={`rounded-[8px] border px-2.5 py-1.5 ${
+                  primaryRank > 0
+                    ? 'border-brand/40 bg-brand-soft'
+                    : 'border-line-soft bg-elevated'
+                }`}
+              >
+                {body}
+              </li>
+            );
+          })}
+        </ul>
       )}
+    </FoldSection>
+  );
 
-      <Section title="标识">
-        <Field label="对象 ID">
-          <span className="font-mono text-[10px] break-all">{topology.host.id}</span>
-        </Field>
-      </Section>
+  const groupsSection =
+    processGroups.length > 0 ? (
+      <FoldSection title="进程分组 Top 5" defaultOpen>
+        <ul className={wide ? 'atlas-grid grid-cols-2 gap-1.5' : 'space-y-1.5'}>
+          {processGroups.slice(0, 5).map((group, index) => (
+            <li
+              key={`${String(group.display_name)}-${index}`}
+              className={
+                wide
+                  ? 'flex items-baseline justify-between gap-2 rounded-[8px] bg-elevated px-2.5 py-1.5'
+                  : 'flex items-baseline justify-between gap-2'
+              }
+            >
+              <span className="truncate text-[11px] text-ink-soft" title={String(group.display_name)}>
+                {String(group.display_name ?? '-')}
+              </span>
+              <span className="tnum shrink-0 text-[10.5px] text-ink-faint">
+                {String(group.process_count ?? '-')}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </FoldSection>
+    ) : null;
+
+  const identSection = (
+    <FoldSection title="标识" defaultOpen>
+      <Field label="对象 ID">
+        <span className="font-mono text-[10px] break-all">{topology.host.id}</span>
+      </Field>
+    </FoldSection>
+  );
+
+  if (wide) {
+    const card = 'rounded-[10px] border border-line-soft px-3 py-2.5';
+    return (
+      <div className="space-y-3">
+        <div className="atlas-grid grid-cols-2 gap-3">
+          <section className={card}>{basicSection}</section>
+          <section className={card}>{scaleSection}</section>
+        </div>
+        <section className={card}>{exposureSection}</section>
+        <section className={card}>{interfacesSection}</section>
+        <section className={card}>{containersSection}</section>
+        <section className={card}>{servicesSection}</section>
+        {groupsSection ? <section className={card}>{groupsSection}</section> : null}
+        <section className={card}>{identSection}</section>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {basicSection}
+      {scaleSection}
+      {exposureSection}
+      {interfacesSection}
+      {containersSection}
+      {servicesSection}
+      {groupsSection}
+      {identSection}
     </div>
   );
 }
@@ -801,15 +870,7 @@ function ContainerDetail({
   );
 }
 
-function RuntimeDetail({
-  node,
-  expanded,
-  onExpand,
-}: {
-  node: HostProcessTopologyNode;
-  expanded: boolean;
-  onExpand: () => void;
-}) {
+function RuntimeDetail({ node }: { node: HostProcessTopologyNode }) {
   const totalProcesses = Number(node.properties.totalProcesses ?? 0);
   const totalPrograms = Number(node.properties.totalPrograms ?? 0);
   const programs = parseTopPrograms(node.properties.topPrograms);
@@ -839,15 +900,6 @@ function RuntimeDetail({
           <p className="text-[11px] text-ink-faint">暂无程序摘要</p>
         )}
       </Section>
-
-      <button
-        type="button"
-        onClick={onExpand}
-        className="flex h-8 w-full items-center justify-center gap-1.5 rounded-[8px] bg-brand text-[11.5px] font-medium text-white transition-colors hover:bg-brand-strong"
-      >
-        {expanded ? '收起进程分组' : '在图中展开进程分组'}
-        <ArrowRightIcon className="size-3.5" />
-      </button>
 
       <Section title="标识">
         <Field label="对象 ID">
@@ -972,12 +1024,202 @@ function GraphId({ id }: { id: string }) {
   );
 }
 
+/**
+ * 主机详情里的「暴露面」区：最近一次暴露面调查的扩展事实（`hostTopology.exposureFact`）。
+ *
+ * 只陈述上次调查看到了什么；威胁等级是网关声明的映射，不是实测判定。
+ */
+function ExposureDetail({
+  exposure,
+  wide = false,
+}: {
+  exposure?: HostExposureFact | null
+  wide?: boolean
+}) {
+  if (!exposure) {
+    return <p className="text-[11px] text-ink-faint">未做过暴露面调查</p>;
+  }
+  const threat = EXPOSURE_THREAT_META[exposure.threat_level] ?? EXPOSURE_THREAT_META.unknown;
+  const level =
+    typeof exposure.network_exposure_level === 'number' ? exposure.network_exposure_level : null;
+  const listeners = [...exposure.listeners].sort(
+    (left, right) =>
+      (EXPOSURE_SCOPE_ORDER[left.bind_scope] ?? 9) - (EXPOSURE_SCOPE_ORDER[right.bind_scope] ?? 9),
+  );
+  const reachability = [...exposure.reachability].sort(
+    (left, right) => Number(right.outcome === 'reachable') - Number(left.outcome === 'reachable'),
+  );
+  const reachableCount = reachability.filter((row) => row.outcome === 'reachable').length;
+
+  const header = (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span
+        className={`inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] font-medium leading-none ${threat.badge}`}
+        title="网关声明的网络威胁等级（声明映射，不是实测危险判定）"
+      >
+        威胁 {threat.label}
+      </span>
+      <span className="text-[10px] text-ink-mute">
+        {level !== null
+          ? `L${level}${EXPOSURE_LEVEL_LABELS[level] ? ` ${EXPOSURE_LEVEL_LABELS[level]}` : ''}`
+          : '未设置网络等级'}
+      </span>
+      {wide ? (
+        <span className="text-[10px] text-ink-faint">
+          监听 {formatCount(listeners.length)} · 实测可达 {formatCount(reachableCount)}
+        </span>
+      ) : null}
+      <span className="ml-auto text-[9.5px] text-ink-faint" title={exposure.observed_at}>
+        调查于 {formatRelative(exposure.observed_at)}
+      </span>
+    </div>
+  );
+
+  const listenersList =
+    listeners.length > 0 ? (
+      <ul className="space-y-1">
+        {listeners.slice(0, EXPOSURE_LISTENER_LIMIT).map((listener, index) => (
+          <li
+            key={`${listener.proto}:${listener.address}:${listener.port}:${index}`}
+            className="flex items-baseline justify-between gap-2 text-[10px]"
+          >
+            <span
+              className="truncate font-mono text-[9.5px] text-ink-soft"
+              title={`${listener.proto} ${listener.address}:${listener.port}`}
+            >
+              {listener.proto} {listener.address}:{listener.port}
+            </span>
+            <span className="shrink-0 text-ink-faint">
+              {EXPOSURE_SCOPE_LABELS[listener.bind_scope] ?? listener.bind_scope}
+              {listener.process_names?.length ? ` · ${listener.process_names[0]}` : ''}
+            </span>
+          </li>
+        ))}
+        {listeners.length > EXPOSURE_LISTENER_LIMIT ? (
+          <li className="text-[9.5px] text-ink-faint">
+            … 另有 {formatCount(listeners.length - EXPOSURE_LISTENER_LIMIT)} 条监听
+          </li>
+        ) : null}
+      </ul>
+    ) : (
+      <p className="text-[10px] text-ink-faint">本次调查没有采到监听记录</p>
+    );
+
+  const reachabilityList =
+    reachability.length > 0 ? (
+      <ul className="space-y-1">
+        {reachability.slice(0, EXPOSURE_REACHABILITY_LIMIT).map((row, index) => {
+          const outcome = EXPOSURE_OUTCOME_META[row.outcome] ?? {
+            label: row.outcome,
+            tone: 'text-ink-mute',
+          };
+          const note = row.egress_attribution
+            ? (EXPOSURE_ATTRIBUTION_LABELS[row.egress_attribution] ?? row.egress_attribution)
+            : row.binding_outcome
+              ? row.binding_outcome === 'verified'
+                ? '已验证路径'
+                : `绑定 ${row.binding_outcome}`
+              : null;
+          return (
+            <li
+              key={`${row.vantage_id}:${row.proto}:${row.family}:${row.port}:${index}`}
+              className="flex items-baseline justify-between gap-2 text-[10px]"
+              title={row.observed_source_ip ? `灯塔观测源 IP ${row.observed_source_ip}` : undefined}
+            >
+              <span className="truncate text-ink-soft">
+                <span className="text-ink-faint">{row.vantage_id} · </span>
+                <span className="font-mono text-[9.5px]">
+                  {row.proto}/{row.family}/{row.port}
+                </span>
+              </span>
+              <span className="shrink-0">
+                <span className={outcome.tone}>{outcome.label}</span>
+                {note ? <span className="text-ink-faint"> · {note}</span> : null}
+              </span>
+            </li>
+          );
+        })}
+        {reachability.length > EXPOSURE_REACHABILITY_LIMIT ? (
+          <li className="text-[9.5px] text-ink-faint">
+            … 另有 {formatCount(reachability.length - EXPOSURE_REACHABILITY_LIMIT)} 条实测结果
+          </li>
+        ) : null}
+      </ul>
+    ) : (
+      <p className="text-[10px] text-ink-faint">未执行灯塔回连实测（只有主机监听数据）</p>
+    );
+
+  if (wide) {
+    return (
+      <div className="space-y-2">
+        {header}
+        <div className="atlas-grid grid-cols-2 gap-3">
+          <div>
+            <div className="mb-1 text-[9.5px] font-medium uppercase tracking-[0.08em] text-ink-faint">
+              监听（{formatCount(listeners.length)}）
+            </div>
+            {listenersList}
+          </div>
+          <div className="border-l border-line-soft pl-3">
+            <div className="mb-1 text-[9.5px] font-medium uppercase tracking-[0.08em] text-ink-faint">
+              可达性（{formatCount(reachableCount)}/{formatCount(reachability.length)}）
+            </div>
+            {reachabilityList}
+          </div>
+        </div>
+        <p className="text-[9px] leading-3 text-ink-faint">
+          威胁等级是网关声明的映射，不是实测危险判定
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-2">
+      {header}
+      <div className="text-[9.5px] text-ink-faint">
+        监听 {formatCount(listeners.length)} · 实测可达 {formatCount(reachableCount)}
+      </div>
+      {listenersList}
+      {reachability.length > 0 ? (
+        <div className="border-t border-line-soft pt-1.5">{reachabilityList}</div>
+      ) : (
+        reachabilityList
+      )}
+      <p className="text-[9px] leading-3 text-ink-faint">
+        威胁等级是网关声明的映射，不是实测危险判定
+      </p>
+    </div>
+  );
+}
+
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section>
       <h4 className="mb-2 text-[9.5px] font-medium uppercase tracking-[0.08em] text-ink-faint">{title}</h4>
       <div className="space-y-1.5">{children}</div>
     </section>
+  );
+}
+
+/** 可折叠的分区：主机页的列表类信息多时先收起来，只留分类标题与计数。 */
+function FoldSection({
+  title,
+  defaultOpen = true,
+  children,
+}: {
+  title: string;
+  defaultOpen?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <details className="group" open={defaultOpen}>
+      <summary className="mb-2 flex cursor-pointer list-none items-center gap-1 text-[9.5px] font-medium uppercase tracking-[0.08em] text-ink-faint transition-colors hover:text-ink-soft">
+        <ChevronRight className="size-3 transition-transform group-open:rotate-90" />
+        {title}
+      </summary>
+      <div className="space-y-1.5">{children}</div>
+    </details>
   );
 }
 

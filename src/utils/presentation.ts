@@ -8,17 +8,16 @@ import type { NodeKind } from '../types/domain';
  * 现在每张卡片上有标题、副标题、计数，尺寸就是信息密度的约束。
  */
 export const NODE_DIMS: Record<NodeKind, { width: number; height: number }> = {
-  HostInventory: { width: 320, height: 176 },
-  // VPC（地址空间）常作为容器框，尺寸只用于把它画成标题条。
+  HostInventory: { width: 440, height: 228 },
   NetworkDomain: { width: 280, height: 72 },
   NetworkSegment: { width: 256, height: 64 },
   ElasticIp: { width: 200, height: 52 },
   ProcessSummary: { width: 320, height: 272 },
   ProcessGroup: { width: 224, height: 60 },
   ProcessRuntime: { width: 176, height: 44 },
-  ServiceEntity: { width: 232, height: 68 },
+  ServiceEntity: { width: 244, height: 88 },
   ServiceInstance: { width: 208, height: 56 },
-  ContainerRuntime: { width: 220, height: 60 },
+  ContainerRuntime: { width: 240, height: 78 },
   Subject: { width: 184, height: 56 },
 };
 

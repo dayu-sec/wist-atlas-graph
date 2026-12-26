@@ -214,6 +214,13 @@
   --node-subject-accent: #fbcfe8;
 }
 
+/* 卡片列表不靠 <ul> 的默认圆点与缩进排版（包里没带 preflight）。 */
+.atlas-graph-root ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .atlas-graph-root .tnum {
   font-variant-numeric: tabular-nums;
 }

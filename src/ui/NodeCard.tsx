@@ -1,4 +1,4 @@
-import type { HostProcessTopologyNode } from '../index';
+import type { HostProcessTopologyNode, HostTopologyDto } from '../index';
 import {
   formatAddressFamily,
   kindLabel,
@@ -6,7 +6,7 @@ import {
   parseTopPrograms,
   shortCidr,
 } from '../index';
-import { ArrowRightIcon, KindGlyph, TerminalGlyph } from './icons';
+import { KindGlyph, TerminalGlyph } from './icons';
 import { basename, formatCount, formatRelative } from '../index';
 import { hasAgentd } from '../index';
 import { formatMbps, type NodeTelemetry } from '../index';
@@ -22,6 +22,7 @@ export type GraphNodeHint = {
 export type HostStats = {
   segments: number;
   processes: number;
+  containers?: number;
   groups?: number;
   /** 简化服务图没有进程汇总节点，第三格改显示服务数。 */
   services?: number;
@@ -38,13 +39,13 @@ type Props = {
   selected: boolean;
   focused: boolean;
   dimmed: boolean;
-  expanded: boolean;
   status: NodeStatus;
   telemetry?: NodeTelemetry;
+  /** 主机的完整拓扑：主机卡合并展示基本信息与暴露面摘要。 */
+  hostTopology?: HostTopologyDto | null;
   onSelect: (nodeId: string) => void;
   /** 双击 / 回车以外的「进入」：总览里是进主机，其余回退成聚焦。 */
   onActivate?: (nodeId: string) => void;
-  onExpand?: (nodeId: string) => void;
   onFocus: (nodeId: string) => void;
   onHover: (nodeId: string | null) => void;
 };
@@ -61,12 +62,11 @@ export default function NodeCard({
   selected,
   focused,
   dimmed,
-  expanded,
   status,
   telemetry,
+  hostTopology = null,
   onSelect,
   onActivate,
-  onExpand,
   onFocus,
   onHover,
 }: Props) {
@@ -113,11 +113,9 @@ export default function NodeCard({
         hint={hint}
         hostStats={hostStats}
         overview={overview}
-        expanded={expanded}
         status={status}
         telemetry={telemetry}
-        focused={focused}
-        onExpand={onExpand ? () => onExpand(node.id) : undefined}
+        hostTopology={hostTopology}
       />
     </div>
   );
@@ -128,17 +126,13 @@ function CardBody({
   hint,
   hostStats,
   overview,
-  expanded,
   status,
   telemetry,
-  focused,
-  onExpand,
+  hostTopology,
 }: Pick<
   Props,
-  'node' | 'hint' | 'hostStats' | 'overview' | 'expanded' | 'status' | 'telemetry' | 'focused'
-> & {
-  onExpand?: () => void;
-}) {
+  'node' | 'hint' | 'hostStats' | 'overview' | 'status' | 'telemetry' | 'hostTopology'
+>) {
   switch (node.objectKind) {
     case 'HostInventory':
       return (
@@ -148,20 +142,14 @@ function CardBody({
           overview={overview}
           status={status}
           telemetry={telemetry}
+          hostTopology={hostTopology}
         />
       );
     case 'NetworkSegment':
       return <NetworkCard node={node} hint={hint} status={status} telemetry={telemetry} />;
     case 'ProcessSummary':
       return (
-        <RuntimeCard
-          node={node}
-          expanded={expanded}
-          focused={focused}
-          status={status}
-          telemetry={telemetry}
-          onExpand={onExpand}
-        />
+        <RuntimeCard node={node} status={status} telemetry={telemetry} />
       );
     case 'ProcessGroup':
       return <ProcessGroupCard node={node} status={status} />;
@@ -227,19 +215,21 @@ function MicroLabel({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** 主机是这张图的锚点：身份、系统、规模三行，别的一概不塞。 */
+/** 主机是这张图的锚点：身份、系统、暴露面、规模都在这一张卡里。 */
 function HostCard({
   node,
   stats,
   overview = false,
   status,
   telemetry,
+  hostTopology = null,
 }: {
   node: HostProcessTopologyNode;
   stats?: HostStats;
   overview?: boolean;
   status: NodeStatus;
   telemetry?: NodeTelemetry;
+  hostTopology?: HostTopologyDto | null;
 }) {
   const os = [node.properties.osName, node.properties.osVersion].filter(Boolean).join(' ');
   const arch =
@@ -250,24 +240,51 @@ function HostCard({
     typeof node.properties.lastInventoryAt === 'string'
       ? node.properties.lastInventoryAt
       : (stats?.scannedAt ?? null);
-  const segments = stats?.segments ?? optionalNumber(node.properties, 'segmentCount');
-  const processes = stats?.processes ?? optionalNumber(node.properties, 'processCount');
-  const thirdValue = stats?.services !== undefined ? stats.services : stats?.groups;
-  const thirdLabel = stats?.services !== undefined ? '服务' : '分组';
+  const segments =
+    hostTopology?.networkSegments.length ?? stats?.segments ?? optionalNumber(node.properties, 'segmentCount');
+  const processes =
+    hostTopology?.processes.length ?? stats?.processes ?? optionalNumber(node.properties, 'processCount');
+  const containers = hostTopology?.containers.length ?? stats?.containers;
+  const services = hostTopology?.services.length ?? stats?.services;
+
+  const machineId = typeof node.properties.machineId === 'string' ? node.properties.machineId : '';
+  const cloudInstance = hostTopology?.host.cloudInstanceId ?? '';
+  const cloudAccount = hostTopology?.host.cloudAccount ?? '';
+  const cloudLine = cloudInstance
+    ? `${cloudInstance}${cloudAccount ? ` · ${cloudAccount}` : ''}`
+    : hostTopology
+      ? '未归并到云账号'
+      : '—';
+  const agentdHealth =
+    typeof node.properties.agentdHealth === 'string' ? node.properties.agentdHealth : '';
+  const agentdObservedAt =
+    typeof node.properties.agentdObservedAt === 'string' ? node.properties.agentdObservedAt : '';
+  const agentdLine = hasAgentd(node)
+    ? [
+        'agentd',
+        agentdHealth || null,
+        agentdObservedAt ? `最近 ${formatRelative(agentdObservedAt)}` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : '未检测到 agentd（只有云采集）';
 
   return (
-    <div className="flex h-full flex-col px-4 pb-3.5 pt-4">
+    <div className="flex h-full flex-col px-4 pb-3 pt-3.5">
       <div className="flex items-start gap-3">
         <span
-          className="flex size-11 shrink-0 items-center justify-center rounded-[12px]"
+          className="flex size-10 shrink-0 items-center justify-center rounded-[11px]"
           style={{ backgroundColor: 'var(--node-host-fill)', color: 'var(--node-host-stroke)' }}
           aria-hidden
         >
-          <KindGlyph kind="HostInventory" className="size-[22px]" />
+          <KindGlyph kind="HostInventory" className="size-5" />
         </span>
         <div className="min-w-0 flex-1 pt-0.5">
           <div className="flex items-center gap-2">
-            <h3 className="truncate text-[14px] font-semibold leading-5 tracking-[-0.01em] text-ink" title={node.label}>
+            <h3
+              className="truncate text-[14px] font-semibold leading-5 tracking-[-0.01em] text-ink"
+              title={node.label}
+            >
               {node.label}
             </h3>
             {overview ? null : (
@@ -275,30 +292,73 @@ function HostCard({
                 本机
               </span>
             )}
-            {hasAgentd(node) ? <AgentdBadge node={node} /> : null}
+            {hasAgentd(node) ? (
+              <AgentdBadge node={node} />
+            ) : (
+              <span className="shrink-0 text-[9px] text-ink-faint">无 agentd</span>
+            )}
+            <span className="ml-auto inline-flex shrink-0 items-center gap-1 text-[9.5px] leading-3 text-ink-mute">
+              <StatusDot tone={status.tone} label={status.label} />
+              {status.label}
+            </span>
           </div>
-          <p className="mt-1 truncate text-[11px] leading-4 text-ink-mute">
+          <p
+            className="mt-1 truncate text-[11px] leading-4 text-ink-mute"
+            title={[os, arch].filter(Boolean).join(' · ')}
+          >
             {os || '系统信息未采集'}
             {arch ? <span className="font-mono text-[10.5px] text-ink-faint"> · {arch}</span> : null}
           </p>
-          <p className="mt-1.5 flex items-center gap-1.5 text-[9.5px] leading-3 text-ink-mute">
-            <StatusDot tone={status.tone} label={status.label} />
-            <span>{status.label}</span>
-            {observedAt ? (
-              <span className="text-ink-faint">· 盘点于 {formatRelative(observedAt)}</span>
-            ) : null}
-          </p>
+          {observedAt ? (
+            <p className="mt-0.5 text-[9.5px] leading-3 text-ink-faint">
+              盘点于 {formatRelative(observedAt)}
+            </p>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="mt-2 space-y-0.5 text-[9.5px] leading-3">
+        <div className="flex gap-2">
+          <span className="w-[46px] shrink-0 text-ink-faint">机器 ID</span>
+          <span
+            className="min-w-0 flex-1 truncate font-mono text-[9px] text-ink-soft"
+            title={machineId}
+          >
+            {machineId || '—'}
+          </span>
+        </div>
+        <div className="flex gap-2">
+          <span className="w-[46px] shrink-0 text-ink-faint">云实例</span>
+          <span className="min-w-0 flex-1 truncate font-mono text-[9px] text-ink-soft" title={cloudLine}>
+            {cloudLine}
+          </span>
+        </div>
+        <div className="flex gap-2">
+          <span className="w-[46px] shrink-0 text-ink-faint">端侧</span>
+          <span className="min-w-0 flex-1 truncate text-ink-soft" title={agentdLine}>
+            {agentdLine}
+          </span>
+        </div>
+        <div className="flex gap-2">
+          <span className="w-[46px] shrink-0 text-ink-faint">对象 ID</span>
+          <span
+            className="min-w-0 flex-1 truncate font-mono text-[9px] text-ink-soft"
+            title={hostTopology?.host.id ?? node.objectId}
+          >
+            {hostTopology?.host.id ?? node.objectId}
+          </span>
         </div>
       </div>
 
       <div className="mt-auto">
-        <div className="atlas-grid grid-cols-3 gap-2 border-t border-line-soft pt-2.5">
+        <div className="atlas-grid grid-cols-4 gap-2 border-t border-line-soft pt-2">
           <HostStat value={segments} label="网段" />
           <HostStat value={processes} label="进程" />
-          <HostStat value={thirdValue} label={thirdLabel} />
+          <HostStat value={containers} label="容器" />
+          <HostStat value={services} label="服务" />
         </div>
         {telemetry ? (
-          <div className="mt-1.5 flex items-center gap-2">
+          <div className="mt-1 flex items-center gap-2">
             <span className="text-[8.5px] uppercase tracking-[0.06em] text-ink-faint">吞吐</span>
             <span className="tnum text-[11px] font-semibold leading-4 text-ink">
               {formatMbps(telemetry.inMbps)}
@@ -309,7 +369,7 @@ function HostCard({
             </span>
           </div>
         ) : (
-          <div className="mt-1.5 text-[8.5px] leading-3 text-ink-faint">遥测未接入</div>
+          <div className="mt-1 text-[8.5px] leading-3 text-ink-faint">遥测未接入</div>
         )}
       </div>
     </div>
@@ -356,6 +416,10 @@ function NetworkCard({
   const cidr = String(node.properties.cidr ?? node.label);
   const family = formatAddressFamily(node.properties.addressFamily);
   const iface = hint?.ifaceName;
+  const gateway = typeof node.properties.gatewayIp === 'string' ? node.properties.gatewayIp : '';
+  const networkTitle = [iface ?? '网络接口', cidr, gateway ? `网关 ${gateway}` : null]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <div className="flex h-full items-center gap-2.5 px-3.5">
@@ -370,14 +434,14 @@ function NetworkCard({
         <div className="flex items-center gap-1.5">
           <span
             className={`truncate text-[12px] font-semibold leading-4 ${iface ? 'text-ink' : 'text-ink-mute'}`}
-            title={iface ?? cidr}
+            title={networkTitle}
           >
             {iface ?? '网络接口'}
           </span>
           <StatusDot tone={status.tone} label={status.label} />
         </div>
         <div className="mt-1 flex items-baseline gap-1.5">
-          <span className="truncate font-mono text-[10.5px] leading-4 text-ink-soft" title={cidr}>
+          <span className="truncate font-mono text-[10.5px] leading-4 text-ink-soft" title={networkTitle}>
             {shortCidr(cidr)}
           </span>
           {!telemetry && family ? (
@@ -404,22 +468,15 @@ function NetworkCard({
 
 /**
  * 运行时卡片把「1,120 个进程 / 705 个程序」和「谁在跑」放进同一张卡。
- * 它同时是展开分组的总开关，所以底部明确写出动作，而不是让人猜节点能不能点。
  */
 function RuntimeCard({
   node,
-  expanded,
-  focused,
   status,
   telemetry,
-  onExpand,
 }: {
   node: HostProcessTopologyNode;
-  expanded: boolean;
-  focused: boolean;
   status: NodeStatus;
   telemetry?: NodeTelemetry;
-  onExpand?: () => void;
 }) {
   const totalProcesses = numericProperty(node.properties, 'totalProcesses');
   const totalPrograms = numericProperty(node.properties, 'totalPrograms');
@@ -437,15 +494,6 @@ function RuntimeCard({
         </span>
         <span className="text-[12px] font-semibold leading-4 text-ink">运行时</span>
         <StatusDot tone={status.tone} label={status.label} />
-        <span
-          className={`ml-auto rounded-[5px] px-1.5 py-0.5 text-[9.5px] font-medium leading-none ${
-            focused
-              ? 'border border-brand-line bg-brand-soft text-brand-strong'
-              : 'bg-subtle text-ink-soft'
-          }`}
-        >
-          {focused ? '聚焦中' : expanded ? '已展开' : '可展开'}
-        </span>
       </div>
 
       <div className="mt-3.5 flex items-end gap-4">
@@ -507,19 +555,6 @@ function RuntimeCard({
           )}
         </ul>
       </div>
-
-      <button
-        type="button"
-        data-expand-action="process-summary"
-        onClick={(event) => {
-          event.stopPropagation();
-          onExpand?.();
-        }}
-        className="mt-auto flex w-full items-center justify-between rounded-[6px] border-t border-line-soft pt-2 text-[10px] font-medium text-brand transition-colors hover:text-brand-strong"
-      >
-        <span>{expanded ? '收起进程分组' : '展开进程分组'}</span>
-        <ArrowRightIcon className="size-3.5" />
-      </button>
     </div>
   );
 }
@@ -591,6 +626,15 @@ function ServiceCard({ node, status }: { node: HostProcessTopologyNode; status: 
     : [];
   const name = String(node.properties.name ?? node.properties.serviceName ?? node.label);
   const endpoints = endpointLabels(node.properties);
+  const serviceType = typeof node.properties.serviceType === 'string' ? node.properties.serviceType : '';
+  const serviceDetailTitle = [
+    name,
+    serviceType || null,
+    instanceCount ? `${instanceCount} 个实例` : null,
+    endpoints.map((endpoint) => endpoint.label).join(' · ') || null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   // 溢出节点：图只放 TopN，剩下的一起用这一张卡表示。
   if (node.properties.collapsed === true) {
@@ -617,8 +661,8 @@ function ServiceCard({ node, status }: { node: HostProcessTopologyNode; status: 
     );
   }
 
-  // 副标题优先给「在哪儿听」。卡片宽度只有 232px，多个端点挤不下：
-  // 只展示对外暴露的那个（没有就取第一个），剩下的折成 `+N`，完整列表放 tooltip。
+  // 副标题优先给「在哪儿听」。多个端点挤不下：只展示对外暴露的那个（没有就取第一个），
+  // 剩下的折成 `+N`，完整列表放 tooltip。
   const primaryEndpoint =
     endpoints.find((endpoint) => endpoint.external) ?? endpoints[0] ?? null;
   const subtitle = primaryEndpoint
@@ -628,6 +672,9 @@ function ServiceCard({ node, status }: { node: HostProcessTopologyNode; status: 
     : instanceCount > 0
       ? `${instanceCount} 个实例`
       : '服务';
+  const meta = [serviceType || null, instanceCount > 0 ? `${instanceCount} 个实例` : null]
+    .filter(Boolean)
+    .join(' · ');
   const subtitleTitle = endpoints.map((endpoint) => endpoint.label).join(' · ') || subtitle;
   const primaryTitle =
     primaryRank && primaryRank > 0
@@ -652,7 +699,7 @@ function ServiceCard({ node, status }: { node: HostProcessTopologyNode; status: 
         <div className="flex items-center gap-1.5">
           <span
             className="min-w-0 flex-1 truncate text-[12px] font-semibold leading-4 text-ink"
-            title={name}
+            title={serviceDetailTitle}
           >
             {name}
           </span>
@@ -666,8 +713,11 @@ function ServiceCard({ node, status }: { node: HostProcessTopologyNode; status: 
             </span>
           ) : null}
         </div>
+        {meta ? (
+          <div className="mt-0.5 truncate text-[9px] leading-3 text-ink-faint">{meta}</div>
+        ) : null}
         <div
-          className="mt-1 truncate font-mono text-[9.5px] leading-3 text-ink-mute"
+          className="mt-0.5 truncate font-mono text-[9px] leading-3 text-ink-mute"
           title={subtitleTitle}
         >
           {subtitle}
@@ -700,13 +750,28 @@ function endpointLabels(properties: Record<string, unknown>): EndpointLabel[] {
     .filter((item) => Boolean(item.label));
 }
 
-/** 容器卡：名字 + 运行时/镜像。与主机卡片同一密度，不塞 k8s 细节。 */
+/** 容器卡：pod/容器名 + 命名空间·运行时 + 镜像（或短 ID），详细信息入 tooltip。 */
 function ContainerCard({ node, status }: { node: HostProcessTopologyNode; status: NodeStatus }) {
-  const name = String(node.properties.containerName ?? node.label);
+  const rawName = String(node.properties.containerName ?? node.label);
   const runtime = String(node.properties.runtimeType ?? '');
+  const runtimeNamespace =
+    typeof node.properties.runtimeNamespace === 'string' ? node.properties.runtimeNamespace : '';
+  const namespace = typeof node.properties.k8sNamespace === 'string' ? node.properties.k8sNamespace : '';
   const image = typeof node.properties.imageRef === 'string' ? node.properties.imageRef : '';
   const podName = typeof node.properties.podName === 'string' ? node.properties.podName : '';
-  const subtitle = image || podName || runtime;
+  const name = podName || (rawName.length > 24 ? rawName.slice(0, 12) : rawName);
+  const shortId = rawName.length > 24 ? rawName.slice(0, 12) : '';
+  const meta = [namespace || null, runtime || null].filter(Boolean).join(' · ');
+  const imageLine = image || (shortId ? `ID ${shortId}` : '');
+  const detailTitle = [
+    name,
+    shortId ? `容器 ID ${rawName}` : null,
+    namespace ? `命名空间 ${namespace}` : null,
+    runtime ? `运行时 ${runtime}${runtimeNamespace ? ` (${runtimeNamespace})` : ''}` : null,
+    image ? `镜像 ${image}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <div className="flex h-full items-center gap-2.5 px-3.5">
@@ -719,16 +784,21 @@ function ContainerCard({ node, status }: { node: HostProcessTopologyNode; status
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
-          <span className="truncate text-[12px] font-semibold leading-4 text-ink" title={name}>
+          <span className="truncate text-[12px] font-semibold leading-4 text-ink" title={detailTitle}>
             {name}
           </span>
           <StatusDot tone={status.tone} label={status.label} />
         </div>
+        {meta ? (
+          <div className="mt-0.5 truncate text-[9px] leading-3 text-ink-faint" title={detailTitle}>
+            {meta}
+          </div>
+        ) : null}
         <div
-          className="mt-1 truncate font-mono text-[9.5px] leading-3 text-ink-mute"
-          title={[subtitle, runtime].filter(Boolean).join(' · ')}
+          className="mt-0.5 truncate font-mono text-[9px] leading-3 text-ink-mute"
+          title={detailTitle}
         >
-          {subtitle || '容器'}
+          {imageLine || '容器'}
         </div>
       </div>
     </div>

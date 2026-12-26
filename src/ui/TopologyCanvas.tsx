@@ -2,15 +2,22 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import cytoscape, { type Core } from 'cytoscape';
 import dagre from 'cytoscape-dagre';
 import coseBilkent from 'cytoscape-cose-bilkent';
-import type { HostProcessTopologyGraph, LayerKind, NodeKind } from '../index';
+import type {
+  HostProcessTopologyGraph,
+  HostTopologyDto,
+  InfoBox,
+  LayerKind,
+  NodeKind,
+} from '../index';
 import type { Theme } from '../index';
 import { graphToCyElements } from './graph-to-cy';
-import { buildSearchIndex, isHostServicesGraph } from '../index';
+import { buildSearchIndex } from '../index';
 import {
   computeFocusLayout,
   computeOverviewLayout,
   computeRuntimeLayout,
   computeServiceLayout,
+  exposurePanelHeight,
   type LaneAnnotation,
 } from '../index';
 import { nodeDims } from '../index';
@@ -24,7 +31,7 @@ import {
 import { networkScopeIds } from '../utils/network-scope';
 import type { TelemetryMap } from '../index';
 import NodeCard, { type GraphNodeHint, type HostStats } from './NodeCard';
-import { FitIcon, MinusIcon, PlusIcon } from './icons';
+import HostExposurePanel from './HostExposurePanel';
 
 cytoscape.use(dagre);
 cytoscape.use(coseBilkent);
@@ -33,7 +40,6 @@ type Props = {
   graph: HostProcessTopologyGraph | null;
   selectedNodeId: string | null;
   onSelectNode: (nodeId: string | null) => void;
-  onExpandNode: (nodeId: string) => void;
   searchQuery: string;
   layerVisibility: Record<LayerKind, boolean>;
   /** 进程归属过滤：系统进程太多时先藏起来。 */
@@ -46,6 +52,8 @@ type Props = {
   networkFocusId?: string | null;
   scannedAt?: string | null;
   hostArch?: string | null;
+  /** 当前主机的完整拓扑（主机卡展示核对后的身份 / 规模信息）。 */
+  hostTopology?: HostTopologyDto | null;
   loading: boolean;
   theme: Theme;
   telemetry: TelemetryMap;
@@ -166,16 +174,20 @@ function buildCyStyle(theme: Theme) {
       style: { opacity: 0.08 },
     },
     {
-      // 主机服务简化图（主机 → 服务）：卡片网格本身就是阅读结构，连线只会添乱。
+      // 分栏 / 网格本身就是阅读结构，连线只会添乱：所有版式都不画边。
       selector: 'edge.edge-hidden',
       style: { display: 'none' },
     },
   ] as cytoscape.StylesheetStyle[];
 }
 
-const MIN_ZOOM = 0.12;
-const MAX_ZOOM = 2.4;
-const FIT_ZOOM_CAP = 1.08;
+/** 画布固定 1:1 展示卡片，不缩放内容；内容多时把画布拉长，由宿主页面滚动。 */
+const CANVAS_PAD = 24;
+/** 顶部留白：左上角浮着搜索 / 图层工具条，别让第一排卡或栏标题被压住。 */
+const CANVAS_TOP_PAD = 64;
+const CANVAS_MIN_HEIGHT = 360;
+/** 总览网格估算列数用的目标高度（画布自身高度随内容变，不能拿它算宽高比）。 */
+const OVERVIEW_TARGET_HEIGHT = 720;
 /** 长按多久弹详情卡：太短会误触，2s 是「我想看细节」的明确信号。 */
 const LONG_PRESS_MS = 2000;
 /** 手抖容忍：按住时移动超过这个距离就当拖拽，取消长按。 */
@@ -185,7 +197,6 @@ export default function TopologyCanvas({
   graph,
   selectedNodeId,
   onSelectNode,
-  onExpandNode,
   searchQuery,
   layerVisibility,
   processFilter = 'all',
@@ -194,6 +205,7 @@ export default function TopologyCanvas({
   networkFocusId = null,
   scannedAt,
   hostArch,
+  hostTopology = null,
   loading,
   theme,
   telemetry,
@@ -211,16 +223,21 @@ export default function TopologyCanvas({
   hostServicesOnly = false,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
   const cyRef = useRef<Core | null>(null);
   const cardRefs = useRef(new Map<string, HTMLDivElement>());
   const annotationRefs = useRef(new Map<string, HTMLDivElement>());
+  const infoBoxRefs = useRef(new Map<string, HTMLDivElement>());
+  const infoBoxesRef = useRef<InfoBox[]>([]);
   const rafRef = useRef(0);
   const onSelectRef = useRef(onSelectNode);
   const [annotations, setAnnotations] = useState<LaneAnnotation[]>([]);
-  const [zoom, setZoom] = useState(1);
-  // 画布宽高比：总览网格要按它决定列数（宽屏多排几列，少留白）。
-  // 量化到 0.25 再进 state：拖窗口时不要每像素重排一次。
-  const [overviewAspect, setOverviewAspect] = useState(1.6);
+  const [infoBoxes, setInfoBoxes] = useState<InfoBox[]>([]);
+  // 布局用的可用宽度（宿主给画布的宽度，不含因内容宽而撑出的横向溢出）。
+  const [layoutWidth, setLayoutWidth] = useState(0);
+  // 画布尺寸：宽度取「宿主宽度与内容宽度较大者」（超宽时允许横向滚动），
+  // 高度跟随内容，页面自然变长。
+  const [canvasSize, setCanvasSize] = useState<{ width: number; height: number } | null>(null);
   // 选中后等一下再浮出快捷操作：刚点开详情抽屉时不和抽屉抢视线。
   const [actionsVisible, setActionsVisible] = useState(false);
   // 长按：按住 2s 弹详情卡。计时器与「这一次已经触发过」各一个，
@@ -314,6 +331,12 @@ export default function TopologyCanvas({
   const focusNodeIdRef = useRef<string | null>(focusNodeId);
   const annotationsRef = useRef<LaneAnnotation[]>([]);
 
+  // 暴露面信息卡高度：先于布局算好，让布局在主机右侧预留出一个刚好装下的盒子。
+  const exposureHeight = useMemo(() => {
+    const exposure = hostTopology?.exposureFact ?? null;
+    return exposure ? exposurePanelHeight(exposure) : null;
+  }, [hostTopology?.exposureFact]);
+
   const hostStats = useMemo<HostStats | undefined>(() => {
     if (!visibleGraph) return undefined;
     // 这些数字是「当前这张图的汇总」，不是「某一台主机的指标」。图上多于一台主机时
@@ -330,6 +353,9 @@ export default function TopologyCanvas({
     const visibleServices = visibleGraph.nodes.filter(
       (node) => node.objectKind === 'ServiceEntity' && node.properties.collapsed !== true,
     ).length;
+    const visibleContainers = visibleGraph.nodes.filter(
+      (node) => node.objectKind === 'ContainerRuntime',
+    ).length;
     return {
       segments: visibleSegments > 0 ? visibleSegments : propSegments,
       processes: Number(
@@ -338,10 +364,9 @@ export default function TopologyCanvas({
           hostNode?.properties.processCount ??
           0,
       ),
+      containers: visibleContainers,
       groups: summary ? Number(summary.properties.totalPrograms ?? 0) : undefined,
-      // 简化服务图没有进程汇总节点，主机卡第三格显示服务数（0 个服务也要明确显示 0，
-      // 不能退回成「分组」）。
-      services: !summary && (visibleServices > 0 || hostServicesOnly) ? visibleServices : undefined,
+      services: visibleServices,
       arch: hostArch ?? null,
       scannedAt: scannedAt ?? null,
     };
@@ -364,11 +389,6 @@ export default function TopologyCanvas({
     }
     return ids;
   }, [focusNodeId, visibleGraph]);
-
-  const expanded = useMemo(
-    () => Boolean(visibleGraph?.nodes.some((node) => node.objectKind === 'ProcessGroup')),
-    [visibleGraph],
-  );
 
   const syncViewport = useCallback(() => {
     const cy = cyRef.current;
@@ -394,8 +414,14 @@ export default function TopologyCanvas({
       }px, 0) scale(${factor})`;
     }
 
-    setZoom((current) => (Math.abs(current - factor) < 0.005 ? current : factor));
-  }, [annotations]);
+    for (const box of infoBoxes) {
+      const element = infoBoxRefs.current.get(box.id);
+      if (!element) continue;
+      element.style.transform = `translate3d(${box.x * factor + pan.x}px, ${
+        box.y * factor + pan.y
+      }px, 0) scale(${factor})`;
+    }
+  }, [annotations, infoBoxes]);
 
   const scheduleSync = useCallback(() => {
     if (rafRef.current) return;
@@ -407,66 +433,53 @@ export default function TopologyCanvas({
 
   const fitView = useCallback(() => {
     const cy = cyRef.current;
-    if (!cy) return;
+    const root = canvasRef.current;
+    if (!cy || !root) return;
     const elements = cy.elements();
-    if (elements.length === 0) return;
+    if (elements.length === 0) {
+      setCanvasSize(null);
+      return;
+    }
     cy.resize();
-    cy.fit(elements, 76);
-    if (cy.zoom() > FIT_ZOOM_CAP) {
-      cy.zoom({
-        level: FIT_ZOOM_CAP,
-        renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 },
-      });
+    // 固定 1:1：不再缩放到适配画布，卡片永远按原尺寸显示。
+    cy.zoom(1);
+    const box = elements.boundingBox();
+    let minX = box.x1;
+    let maxX = box.x2;
+    let minY = box.y1;
+    let maxY = box.y2;
+    // 栏标题不在节点包围盒里，也得算进构图范围。
+    for (const annotation of annotationsRef.current) {
+      minX = Math.min(minX, annotation.x);
+      maxX = Math.max(maxX, annotation.x + annotation.width);
+      minY = Math.min(minY, annotation.y);
     }
-    cy.center(elements);
+    for (const box of infoBoxesRef.current) {
+      minX = Math.min(minX, box.x);
+      maxX = Math.max(maxX, box.x + box.width);
+      minY = Math.min(minY, box.y);
+      maxY = Math.max(maxY, box.y + box.height);
+    }
+    if (![minX, maxX, minY, maxY].every(Number.isFinite)) return;
 
-    // 画布左上角浮着工具条（相对画布 16–56px）。把栏标题压到 64px 以下，
-    // 窗口再矮也不会出现「标题钻到搜索框底下」。
-    const pan = cy.pan();
-    const laneTop = annotationsRef.current.reduce(
-      (min, annotation) => Math.min(min, annotation.y),
-      Number.POSITIVE_INFINITY,
+    cy.pan({ x: CANVAS_PAD - minX, y: CANVAS_TOP_PAD - minY });
+
+    const hostWidth = root.parentElement?.clientWidth ?? 0;
+    const contentWidth = Math.ceil(maxX - minX + CANVAS_PAD * 2);
+    const contentHeight = Math.ceil(maxY - minY + CANVAS_TOP_PAD + CANVAS_PAD);
+    const width = Math.max(hostWidth, contentWidth);
+    const height = Math.max(CANVAS_MIN_HEIGHT, contentHeight);
+    setCanvasSize((prev) =>
+      prev && prev.width === width && prev.height === height ? prev : { width, height },
     );
-    if (Number.isFinite(laneTop)) {
-      const screenTop = laneTop * cy.zoom() + pan.y;
-      const inset = 64;
-      if (screenTop < inset) {
-        cy.pan({ x: pan.x, y: pan.y + (inset - screenTop) });
-      }
-    }
-    // fit 直接改了 zoom；立刻同步百分比，别等下一帧 rAF 才更新。
-    setZoom(cy.zoom());
     scheduleSync();
   }, [scheduleSync]);
 
-  const fitFocus = useCallback(
-    (nodeId: string) => {
-      const cy = cyRef.current;
-      if (!cy) return;
-      const node = cy.getElementById(nodeId);
-      if (node.length === 0) return;
-      const elements = node.closedNeighborhood();
-      if (elements.length === 0) return;
-      const box = elements.boundingBox() as { x1: number; y1: number; w: number; h: number };
-      // 悬浮卡贴着节点，镜头不再为抽屉让位。
-      const inset = 0;
-      const pad = 72;
-      const availableWidth = Math.max(240, cy.width() - inset - pad * 2);
-      const availableHeight = Math.max(240, cy.height() - pad * 2);
-      const zoom = Math.min(
-        availableWidth / Math.max(box.w, 1),
-        availableHeight / Math.max(box.h, 1),
-        1.2,
-      );
-      cy.zoom(zoom);
-      cy.pan({
-        x: (cy.width() - inset) / 2 - (box.x1 + box.w / 2) * zoom,
-        y: cy.height() / 2 - (box.y1 + box.h / 2) * zoom,
-      });
-      scheduleSync();
-    },
-    [scheduleSync, selectedNodeId],
-  );
+  const fitFocus = useCallback((nodeId: string) => {
+    // 不缩放画布：聚焦只通过压暗其它节点表达，把这卡滚进视口就够了。
+    const element = cardRefs.current.get(nodeId);
+    element?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+  }, []);
 
   // 把最新回调同步进 ref：cytoscape / ResizeObserver 的回调只注册一次，
   // 不能闭包到首帧的版本。用 layout effect，保证在 ResizeObserver 的 rAF 之前更新。
@@ -487,9 +500,11 @@ export default function TopologyCanvas({
       container: containerRef.current,
       selectionType: 'single',
       boxSelectionEnabled: false,
-      wheelSensitivity: 0.2,
-      minZoom: MIN_ZOOM,
-      maxZoom: MAX_ZOOM,
+      // 画布不提供放大 / 缩小：卡片始终 1:1，内容多就拉长页面。
+      userZoomingEnabled: false,
+      userPanningEnabled: false,
+      minZoom: 1,
+      maxZoom: 1,
       style: buildCyStyle(theme),
     });
 
@@ -500,15 +515,10 @@ export default function TopologyCanvas({
     });
 
     const observer = new ResizeObserver(() => {
-      // 首次布局时容器可能还没拿到最终高度（cytoscape 初始化那一刻 height=0），
-      // fit 只能横向居中，整张图会被顶到画布上沿。尺寸变化后必须重新 fit。
+      // 取宿主给画布的宽度（不是被内容撑宽后的宽度）来定布局列数。
+      const hostWidth = canvasRef.current?.parentElement?.clientWidth ?? 0;
+      if (hostWidth > 0) setLayoutWidth((prev) => (prev === hostWidth ? prev : hostWidth));
       cy.resize();
-      const width = cy.width();
-      const height = cy.height();
-      if (width > 0 && height > 0) {
-        const aspect = Math.round((width / height) * 4) / 4;
-        setOverviewAspect((prev) => (Math.abs(prev - aspect) >= 0.25 ? aspect : prev));
-      }
       window.requestAnimationFrame(() => {
         const focusId = focusNodeIdRef.current;
         if (focusId) fitFocusRef.current(focusId);
@@ -525,6 +535,7 @@ export default function TopologyCanvas({
       rafRef.current = 0;
       cardMap.clear();
       annotationMap.clear();
+      infoBoxRefs.current.clear();
       cy.destroy();
       cyRef.current = null;
     };
@@ -545,19 +556,23 @@ export default function TopologyCanvas({
 
     cy.elements().remove();
     cy.add(graphToCyElements(current));
-    if (isHostServicesGraph(current)) {
-      cy.edges().addClass('edge-hidden');
-    }
+    // 分栏 / 网格本身就是阅读结构：所有版式都不画连线，边只留在数据里做布局与导航。
+    cy.edges().addClass('edge-hidden');
 
+    const available =
+      layoutWidth > 0 ? Math.max(320, layoutWidth - CANVAS_PAD * 2) : undefined;
+    const overviewAspect = layoutWidth > 0 ? layoutWidth / OVERVIEW_TARGET_HEIGHT : 1.6;
     const focus =
       // 多主机先走总览网格：主机 + 共享网段，按画布宽高比铺开。
-      computeOverviewLayout(current, overviewAspect) ??
-      computeFocusLayout(current) ??
+      computeOverviewLayout(current, overviewAspect, available) ??
+      computeFocusLayout(current, available, exposureHeight) ??
       computeServiceLayout(current) ??
-      computeRuntimeLayout(current);
+      computeRuntimeLayout(current, available);
     // 先写进 ref 再 fit：fit 时 React 还没提交 setAnnotations，拿 state 会慢一帧。
     annotationsRef.current = focus?.annotations ?? [];
     setAnnotations(focus?.annotations ?? []);
+    infoBoxesRef.current = focus?.infoBoxes ?? [];
+    setInfoBoxes(focus?.infoBoxes ?? []);
 
     if (focus) {
       cy.batch(() => {
@@ -574,37 +589,24 @@ export default function TopologyCanvas({
     const instance = cy.layout(LAYOUT_OPTIONS[effective]);
     instance.one('layoutstop', () => fitViewRef.current());
     instance.run();
-    // 只按结构签名重排：graph 的对象身份每次 App 渲染都会变，不能进依赖。
-    // `overviewAspect` 变了（换窗口大小）要重排：总览的列数是它算出来的。
+    // 只按结构签名与可用宽度重排：graph 的对象身份每次 App 渲染都会变，不能进依赖。
+    // `layoutWidth` 变了（换窗口大小）要重排：网格列数是它算出来的；
+    // 暴露面数据到达 / 变化也要重排：右侧信息卡要占位。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [graphSignature, overviewAspect]);
+  }, [graphSignature, layoutWidth, exposureHeight]);
 
 
-  // 「居中」：把某张卡片放到可视区中心。详情抽屉是覆盖层，要按它的宽度让位。
+  // 「居中」：把某张卡片滚到可视区中间（不缩放画布，只滚动页面 / 画布容器）。
   useEffect(() => {
-    const cy = cyRef.current;
     const targetId = centerTarget?.nodeId;
-    if (!cy || !targetId) return;
-    const node = cy.getElementById(targetId);
-    if (node.length === 0) return;
-
-    const inset = centerTarget?.inset ?? 0;
-    // 视图已经很远时先拉回可读档位，否则「居中」之后还是看不清。
-    const level = Math.min(1.4, Math.max(cy.zoom(), 0.9));
-    cy.zoom({ level, renderedPosition: { x: (cy.width() - inset) / 2, y: cy.height() / 2 } });
-    const point = node.renderedPosition();
-    const pan = cy.pan();
-    cy.pan({
-      x: pan.x + (cy.width() - inset) / 2 - point.x,
-      y: pan.y + cy.height() / 2 - point.y,
-    });
-    scheduleSyncRef.current();
+    if (!targetId) return;
+    const element = cardRefs.current.get(targetId);
+    element?.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
     // 只按 nonce 触发：点同一个按钮要能重复居中。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [centerTarget?.nonce]);
 
-  // 聚焦：把镜头收到「焦点节点 + 一跳邻居」，否则 inspector 一开，
-  // 整张服务图会被压到 67%，聚焦节点反而看不清。
+  // 聚焦：只压暗其它节点并把焦点卡滚进视口，不缩放画布。
   useEffect(() => {
     const cy = cyRef.current;
     if (!cy) return;
@@ -618,7 +620,7 @@ export default function TopologyCanvas({
   // 布局变化后卡片可能已经挂载完成，补一次同步（fit 的 render 事件不一定覆盖首帧）。
   useEffect(() => {
     scheduleSync();
-  }, [graphSignature, annotations, scheduleSync]);
+  }, [graphSignature, annotations, infoBoxes, scheduleSync]);
 
   const selectedNode = visibleGraph?.nodes.find((node) => node.id === selectedNodeId) ?? null;
 
@@ -751,28 +753,21 @@ export default function TopologyCanvas({
     if (node.length > 0) node.connectedEdges().addClass('hot');
   };
 
-  const zoomBy = (direction: 1 | -1) => {
-    const cy = cyRef.current;
-    if (!cy) return;
-    const level = clamp(cy.zoom() * (direction > 0 ? 1.25 : 0.8), MIN_ZOOM, MAX_ZOOM);
-    cy.zoom({ level, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
-    scheduleSync();
-  };
-
-  const resetZoom = () => {
-    const cy = cyRef.current;
-    if (!cy) return;
-    cy.zoom({ level: 1, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
-    scheduleSync();
-  };
 
   const empty = !loading && (!visibleGraph || visibleGraph.nodes.length === 0);
 
   return (
-    <div className="atlas-canvas relative h-full w-full overflow-hidden">
+    <div
+      ref={canvasRef}
+      className="atlas-canvas relative overflow-hidden"
+      style={{
+        width: canvasSize ? `${canvasSize.width}px` : '100%',
+        height: canvasSize ? `${canvasSize.height}px` : CANVAS_MIN_HEIGHT,
+      }}
+    >
       <div ref={containerRef} className="h-full w-full" />
 
-      {/* HTML 卡片层：不拦截空白处的指针事件，拖拽/滚轮仍然交给 cytoscape。 */}
+      {/* HTML 卡片层：不拦截空白处的指针事件，点击空白仍然交给 cytoscape。 */}
       <div className="pointer-events-none absolute inset-0 select-none">
         {visibleGraph?.nodes.map((node) => {
           const dims = nodeDims(node.objectKind);
@@ -828,7 +823,7 @@ export default function TopologyCanvas({
                 <div
                   className="absolute bottom-full left-1/2 mb-2.5 flex items-center gap-0.5 rounded-[9px] border border-line bg-surface/95 px-1 py-0.5 shadow-[0_8px_24px_-12px_rgba(0,0,0,0.55)] backdrop-blur"
                   style={{
-                    transform: `translateX(-50%) scale(${1 / Math.max(zoom, 0.2)})`,
+                    transform: 'translateX(-50%)',
                     transformOrigin: 'center bottom',
                   }}
                   onClick={(event) => event.stopPropagation()}
@@ -889,9 +884,13 @@ export default function TopologyCanvas({
                   (matchedIds ? !matchedIds.has(node.id) : false) ||
                   (focusNeighborIds ? !focusNeighborIds.has(node.id) : false)
                 }
-                expanded={expanded}
                 status={statusByNodeId.get(node.id) ?? { tone: 'unknown', label: '未采集' }}
                 telemetry={telemetry.nodes[node.id]}
+                hostTopology={
+                  node.objectKind === 'HostInventory' && hostTopology?.host.id === node.objectId
+                    ? hostTopology
+                    : null
+                }
                 onSelect={onSelectNode}
                 onActivate={(nodeId) => {
                   // 总览里双击 = 进入下一层：主机 → 进这台机；网段 → 只看这个网段。
@@ -907,7 +906,6 @@ export default function TopologyCanvas({
                   }
                   onFocusNode(nodeId);
                 }}
-                onExpand={onExpandNode}
                 onFocus={onFocusNode}
                 onHover={handleHover}
               />
@@ -934,15 +932,24 @@ export default function TopologyCanvas({
             </div>
           </div>
         ))}
-      </div>
 
-      <ZoomControls
-        zoom={zoom}
-        onZoomIn={() => zoomBy(1)}
-        onZoomOut={() => zoomBy(-1)}
-        onReset={resetZoom}
-        onFit={fitView}
-      />
+        {infoBoxes.map((box) => (
+          <div
+            key={box.id}
+            ref={(element) => {
+              if (element) infoBoxRefs.current.set(box.id, element);
+              else infoBoxRefs.current.delete(box.id);
+            }}
+            data-info-box={box.id}
+            className="absolute left-0 top-0 origin-top-left will-change-transform"
+            style={{ width: box.width, height: box.height }}
+          >
+            {box.id === 'host-exposure' && hostTopology?.exposureFact ? (
+              <HostExposurePanel exposure={hostTopology.exposureFact} />
+            ) : null}
+          </div>
+        ))}
+      </div>
 
       {loading && !graph && (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2.5">
@@ -971,68 +978,6 @@ export default function TopologyCanvas({
   );
 }
 
-function ZoomControls({
-  zoom,
-  onZoomIn,
-  onZoomOut,
-  onReset,
-  onFit,
-}: {
-  zoom: number;
-  onZoomIn: () => void;
-  onZoomOut: () => void;
-  onReset: () => void;
-  onFit: () => void;
-}) {
-  return (
-    <div className="absolute bottom-4 right-4 z-20 flex items-center gap-0.5 rounded-[10px] border border-line bg-surface/95 p-0.5 shadow-[0_1px_2px_rgba(16,24,40,0.05),0_4px_12px_-4px_rgba(16,24,40,0.12)] backdrop-blur">
-      <ZoomButton label="缩小" onClick={onZoomOut}>
-        <MinusIcon className="size-3.5" />
-      </ZoomButton>
-      <button
-        type="button"
-        onClick={onReset}
-        title="缩放到 100%"
-        className="tnum h-7 w-11 rounded-[7px] text-[10.5px] font-medium text-ink-soft transition-colors hover:bg-subtle"
-      >
-        {Math.round(zoom * 100)}%
-      </button>
-      <ZoomButton label="放大" onClick={onZoomIn}>
-        <PlusIcon className="size-3.5" />
-      </ZoomButton>
-      <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
-      <ZoomButton label="适配画布" onClick={onFit}>
-        <FitIcon className="size-3.5" />
-      </ZoomButton>
-    </div>
-  );
-}
-
-function ZoomButton({
-  label,
-  onClick,
-  children,
-}: {
-  label: string;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      title={label}
-      aria-label={label}
-      className="flex size-7 items-center justify-center rounded-[7px] text-ink-soft transition-colors hover:bg-subtle"
-    >
-      {children}
-    </button>
-  );
-}
-
-function clamp(value: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, value));
-}
 
 /**
  * 自动布局：聚焦剖面只在「一台主机 + 一圈叶子」时成立；

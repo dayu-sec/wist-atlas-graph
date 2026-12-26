@@ -6,6 +6,7 @@ import {
   computeOverviewLayout,
   computeRuntimeLayout,
   isHostServicesGraph,
+  nodeDims,
   PROCESS_GROUP_PREFIX,
   PROCESS_SUMMARY_PREFIX,
   SERVICE_OVERFLOW_PREFIX,
@@ -85,7 +86,18 @@ test('运行时版式：分组按网格铺开，不退化成一条竖列', () =>
     .map((item) => layout.positions[item.id]?.x)
     .filter((value): value is number => typeof value === 'number');
   assert.equal(groupXs.length, 14);
-  assert.equal(new Set(groupXs).size, 2, '14 个分组应排成 2 列');
+  assert.equal(new Set(groupXs).size, 4, '14 个分组应排成 4 列网格');
+});
+
+test('运行时版式：给定可用宽度时按宽度收窄列数（不缩放卡片）', () => {
+  const source = hostStarGraph(14);
+  const narrow = computeRuntimeLayout(source, 816);
+  assert.ok(narrow);
+  const xs = source.nodes
+    .filter((item) => item.objectKind === 'ProcessGroup')
+    .map((item) => narrow.positions[item.id]?.x)
+    .filter((value): value is number => typeof value === 'number');
+  assert.equal(new Set(xs).size, 2, '窄画布下 14 个分组只应排 2 列');
 });
 
 test('运行时版式：出现服务节点时当前退回兜底版式（记录现状，后续放开）', () => {
@@ -121,7 +133,7 @@ test('主机服务简化图：主服务单独一排置顶，其他服务网格�
   assert.ok(otherXs.size >= 3, `其他服务列数 ${otherXs.size}`);
 });
 
-test('聚焦版式：一台主机 + 网段时成立，网段在主机左侧', () => {
+test('聚焦版式：一台主机 + 网段时成立，网段紧跟在主机右侧同一带', () => {
   const host = node('h1', 'HostInventory');
   const segment = node('net1', 'NetworkSegment', { cidr: '10.0.0.0/24' });
   const source = graph(
@@ -130,7 +142,59 @@ test('聚焦版式：一台主机 + 网段时成立，网段在主机左侧', ()
   );
   const layout = computeFocusLayout(source);
   assert.ok(layout);
-  assert.ok(layout.positions.net1.x < layout.positions.h1.x);
+  assert.ok(layout.positions.net1.x > layout.positions.h1.x, '网段在主机右侧');
+});
+
+test('聚焦版式：暴露面信息卡排在主机右侧（网络接口下方）', () => {
+  const host = node('h1', 'HostInventory');
+  const segment = node('net1', 'NetworkSegment', { cidr: '10.0.0.0/24' });
+  const source = graph(
+    [host, segment],
+    [edge('h1', 'net1', 'host_network_assoc', { ifaceName: 'eth0' })],
+  );
+  const layout = computeFocusLayout(source, 1268, 130);
+  assert.ok(layout);
+  const box = layout.infoBoxes?.[0];
+  assert.ok(box, '应包含暴露面信息卡');
+  assert.equal(box.id, 'host-exposure');
+  assert.ok(box.x > layout.positions.h1.x, '信息卡在主机右侧');
+  assert.ok(box.y > layout.positions.net1.y, '信息卡在网络接口下方');
+  assert.equal(box.height, 130);
+});
+
+test('聚焦版式：容器与服务各自成带，排在主机带下方', () => {
+  const host = node('h1', 'HostInventory');
+  const segment = node('net1', 'NetworkSegment', { cidr: '10.0.0.0/24' });
+  const summary = node(`${PROCESS_SUMMARY_PREFIX}h1`, 'ProcessSummary', {
+    totalProcesses: 85,
+    totalPrograms: 50,
+  });
+  const containers = [0, 1, 2, 3, 4].map((index) =>
+    node(`container:${index}`, 'ContainerRuntime'),
+  );
+  const services = [0, 1, 2].map((index) => node(`service:${index}`, 'ServiceEntity'));
+  const nodes = [host, segment, summary, ...containers, ...services];
+  const edges = [
+    edge('h1', 'net1', 'host_network_assoc'),
+    edge('h1', summary.id, 'host_process_assoc'),
+    ...containers.map((item) => edge('h1', item.id, 'host_container_assoc')),
+    ...services.map((item) => edge('h1', item.id, 'host_service_assoc')),
+  ];
+  const layout = computeFocusLayout(graph(nodes, edges));
+  assert.ok(layout);
+  const hostY = layout.positions.h1.y;
+  const containerYs = containers.map((item) => layout.positions[item.id].y);
+  const serviceYs = services.map((item) => layout.positions[item.id].y);
+  assert.ok(Math.min(...containerYs) > hostY, '容器带在主机带下方');
+  assert.ok(Math.min(...serviceYs) > Math.max(...containerYs), '服务带在容器带下方');
+  // 运行时卡片与服务同一带（顶部对齐）。
+  assert.ok(
+    Math.abs(layout.positions[summary.id].y -
+      Math.min(...serviceYs) - (272 - nodeDims('ServiceEntity').height) / 2) < 1,
+    '运行时卡与服务卡顶部对齐',
+  );
+  // 多张容器卡排成网格，而不是一列。
+  assert.ok(new Set(containers.map((item) => layout.positions[item.id].x)).size > 1);
 });
 
 test('显示图：主机服务简化图不走 TopN，全部服务原样上画布', () => {

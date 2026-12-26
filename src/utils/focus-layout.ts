@@ -13,9 +13,19 @@ export type LaneAnnotation = {
   count: string;
 };
 
+/** 非图节点的信息卡（如主机暴露面），按 layout 坐标渲染在画布上。 */
+export type InfoBox = {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
 export type FocusLayout = {
   positions: Record<string, GraphPoint>;
   annotations: LaneAnnotation[];
+  infoBoxes?: InfoBox[];
 };
 
 /**
@@ -30,24 +40,34 @@ const LANE_GAP = 132;
 /** 总览网格里两张主机卡之间留多少。 */
 const OVERVIEW_HOST_GAP = 32;
 const OVERVIEW_SEGMENT_GAP = 14;
-/** 右栏竖向堆叠的上限。超过就换网格 —— 一列堆 28 张服务卡会把整图压到 14%。 */
-const RIGHT_LANE_STACK_LIMIT = 4;
-/** 网格每列最多多少行。14 行 ≈ 左栏网段列的高度，两列就能装下 28 个服务。 */
-const RIGHT_LANE_MAX_ROWS = 14;
 const CARD_GAP = 16;
+/** 同一带内相邻分区/卡列之间的横向间距。 */
+const SECTION_GAP = 32;
+/** 相邻两条卡带之间的纵向间距。 */
+const BAND_GAP = 44;
+/** 分区标题相对卡片顶边的高度（与画布标题渲染偏移保持一致）。 */
+const LANE_HEADER = 36;
 
 /**
  * 「聚焦视图」布局：一台主机 + 一圈直连对象。
  *
- * 这是本产品最常见的入口。上一版把它摆成一个正圆环 —— 八个网段绕主机一圈，
- * 每条边长度一样、方向随机，读起来像曼陀罗而不像结构。这里改成一条横向剖面：
+ * 旧版把主机摆在正中、两侧排卡，再用连线把关系画出来；节点一多（一台 k8s 节点
+ * 动辄 20+ 容器、20+ 服务）连线就变成了一张蛛网，字号还被压到看不清。
+ * 现在不画连线，按**从上到下的看板**排：
  *
- *     网络接口（左栏）  →  主机（中心）  →  运行时 / 服务（右栏）
+ *     ① 主机 + 网络接口
+ *     ② 容器（横向网格）
+ *     ③ 运行时 + 服务（横向网格）
  *
- * 左边是「这台机器接在哪些网段上」，右边是「这台机器里跑着什么」。
- * 信息有了阅读方向，宽屏也用上了；边只负责连接，不再负责构图。
+ * 每一带都是左对齐的卡片网格 —— 分组本身就是阅读结构，不再需要线。
  */
-export function computeFocusLayout(graph: HostProcessTopologyGraph): FocusLayout | null {
+export function computeFocusLayout(
+  graph: HostProcessTopologyGraph,
+  /** 可用宽度（px）。给了就把卡片网格列数收在宽度内，不在横向撑爆页面。 */
+  maxWidth?: number,
+  /** 主机暴露面信息卡的高度（px）；null / undefined 不放这张卡。 */
+  exposureHeight?: number | null,
+): FocusLayout | null {
   // 服务焦点图有自己的版式（服务居中，主机在左），先让给它。
   if (isServiceFocusGraph(graph)) return null;
 
@@ -60,7 +80,7 @@ export function computeFocusLayout(graph: HostProcessTopologyGraph): FocusLayout
   const hostServicesOnly =
     leaves.every((node) => node.objectKind === 'ServiceEntity') &&
     graph.edges.every((edge) => edge.edgeKind === 'host_service_assoc');
-  if (hostServicesOnly) return computeHostServicesLayout(host, leaves);
+  if (hostServicesOnly) return computeHostServicesLayout(host, leaves, maxWidth);
   if (leaves.length > FOCUS_LEAF_LIMIT) return null;
 
   const degree = new Map<string, number>();
@@ -75,7 +95,7 @@ export function computeFocusLayout(graph: HostProcessTopologyGraph): FocusLayout
   const containers = leaves
     .filter((node) => node.objectKind === 'ContainerRuntime')
     .sort((a, b) => a.label.localeCompare(b.label, 'en'));
-  const left = leaves
+  const segments = leaves
     .filter((node) => node.objectKind === 'NetworkSegment')
     .sort((a, b) => a.label.localeCompare(b.label, 'en'));
   const right = leaves.filter(
@@ -99,68 +119,88 @@ export function computeFocusLayout(graph: HostProcessTopologyGraph): FocusLayout
   });
   if (!isStar) return null;
 
-  const hostDims = nodeDims(host.objectKind);
-  const positions: Record<string, GraphPoint> = { [host.id]: { x: 0, y: 0 } };
+  const positions: Record<string, GraphPoint> = {};
   const annotations: LaneAnnotation[] = [];
-  placeNetworkLane(left, hostDims, positions, annotations);
+  const infoBoxes: InfoBox[] = [];
 
-  // 容器车道夹在主机与「运行时/服务」之间：左边是它落在哪台机，右边是它里面跑什么。
-  const containerLaneWidth =
-    containers.length > 0 ? nodeDims('ContainerRuntime').width + LANE_GAP : 0;
+  const hostBand = placeHostBand(
+    host,
+    segments,
+    positions,
+    annotations,
+    maxWidth,
+    infoBoxes,
+    exposureHeight,
+  );
+  let cursorY = hostBand.height + BAND_GAP;
+
   if (containers.length > 0) {
-    const containerX = hostDims.width / 2 + LANE_GAP + nodeDims('ContainerRuntime').width / 2;
-    placeContainerLane(containers, containerX, positions, annotations);
+    const dims = nodeDims('ContainerRuntime');
+    const columns = Math.min(
+      gridColumns(containers.length, 8, 4),
+      columnsFitWidth(dims.width, maxWidth),
+    );
+    const box = placeGrid(containers, dims, columns, 0, cursorY, positions);
+    annotations.push({
+      id: 'lane-containers',
+      x: 0,
+      y: cursorY - LANE_HEADER,
+      width: box.width,
+      text: '容器',
+      count: String(containers.length),
+    });
+    cursorY += box.height + BAND_GAP;
   }
 
   if (right.length > 0) {
     const summary = right.find((node) => node.objectKind === 'ProcessSummary');
+    const others = right.filter((node) => node !== summary);
+    let bandWidth = 0;
+    let bandHeight = 0;
+    let othersLeft = 0;
 
-    if (right.length <= RIGHT_LANE_STACK_LIMIT) {
-      // 少量对象：竖向堆叠，运行时卡片在上、服务卡片在下。常见入口就长这样。
-      const panelWidth = Math.max(...right.map((node) => nodeDims(node.objectKind).width));
-      const x = hostDims.width / 2 + LANE_GAP + panelWidth / 2;
-      // 右栏高度不一致（运行时卡片高、服务卡片矮），按行累加而不是等距排。
-      const gap = CARD_GAP;
-      const total = right.reduce((sum, node) => sum + nodeDims(node.objectKind).height, 0)
-        + gap * Math.max(0, right.length - 1);
-      let cursor = -total / 2;
-      for (const node of right) {
-        const dims = nodeDims(node.objectKind);
-        positions[node.id] = { x, y: cursor + dims.height / 2 };
-        cursor += dims.height + gap;
-      }
-      annotations.push({
-        id: 'lane-runtime',
-        x: x - panelWidth / 2,
-        y: -total / 2 - 36,
-        width: panelWidth,
-        text: summary
-          ? '运行时'
-          : right.every((node) => node.objectKind === 'ServiceEntity')
-            ? '服务'
-            : '关联对象',
-        count: summary ? `${summaryCount(summary).toLocaleString('zh-CN')} 进程` : String(right.length),
-      });
-    } else {
-      placeRightLaneGrid(hostDims, summary, right, positions, annotations);
+    if (summary) {
+      const dims = nodeDims(summary.objectKind);
+      positions[summary.id] = { x: dims.width / 2, y: cursorY + dims.height / 2 };
+      bandWidth = dims.width;
+      bandHeight = dims.height;
+      othersLeft = dims.width + SECTION_GAP;
     }
+    if (others.length > 0) {
+      const dims = {
+        width: Math.max(...others.map((node) => nodeDims(node.objectKind).width)),
+        height: Math.max(...others.map((node) => nodeDims(node.objectKind).height)),
+      };
+      const columns = Math.min(
+        gridColumns(others.length, 6, 4),
+        columnsFitWidth(dims.width, maxWidth == null ? undefined : maxWidth - othersLeft),
+      );
+      const box = placeGrid(others, dims, columns, othersLeft, cursorY, positions);
+      bandWidth = Math.max(bandWidth, othersLeft + box.width);
+      bandHeight = Math.max(bandHeight, box.height);
+    }
+
+    annotations.push({
+      id: 'lane-runtime',
+      x: 0,
+      y: cursorY - LANE_HEADER,
+      width: bandWidth,
+      text: summary
+        ? others.length > 0
+          ? '运行时与服务'
+          : '运行时'
+        : others.every((node) => node.objectKind === 'ServiceEntity')
+          ? '服务'
+          : '关联对象',
+      count: summary
+        ? `${summaryCount(summary).toLocaleString('zh-CN')} 进程`
+        : String(others.length),
+    });
+    cursorY += bandHeight + BAND_GAP;
   }
 
-  // 容器车道占了一段宽度，右栏整体往右让 —— 否则两组卡片会叠在一起。
-  if (containerLaneWidth > 0) {
-    const shifted = new Set([host.id, ...left.map((node) => node.id), ...containers.map((node) => node.id)]);
-    for (const [id, point] of Object.entries(positions)) {
-      if (shifted.has(id)) continue;
-      point.x += containerLaneWidth;
-    }
-    for (const annotation of annotations) {
-      if (annotation.id === 'lane-network' || annotation.id === 'lane-containers') continue;
-      annotation.x += containerLaneWidth;
-    }
-  }
-
-  centerComposition(positions, annotations, graph);
-  return { positions, annotations };
+  centerComposition(positions, annotations, graph, infoBoxes);
+  return { positions, annotations, infoBoxes };
 }
 
 function isPrimaryService(node: HostProcessTopologyNode): boolean {
@@ -174,10 +214,13 @@ function isPrimaryService(node: HostProcessTopologyNode): boolean {
 function computeHostServicesLayout(
   host: HostProcessTopologyNode,
   services: HostProcessTopologyNode[],
+  maxWidth?: number,
 ): FocusLayout {
   const hostDims = nodeDims(host.objectKind);
   const serviceDims = nodeDims('ServiceEntity');
-  const positions: Record<string, GraphPoint> = { [host.id]: { x: 0, y: 0 } };
+  const positions: Record<string, GraphPoint> = {
+    [host.id]: { x: hostDims.width / 2, y: hostDims.height / 2 },
+  };
   const annotations: LaneAnnotation[] = [];
 
   const primary = services
@@ -185,27 +228,28 @@ function computeHostServicesLayout(
     .sort((a, b) => Number(a.properties.primaryRank) - Number(b.properties.primaryRank));
   const others = services.filter((node) => !isPrimaryService(node));
 
-  const gapX = 16;
-  const gapY = 16;
-  const laneLeft = hostDims.width / 2 + LANE_GAP;
+  const gapX = CARD_GAP;
+  const gapY = CARD_GAP;
+  const laneLeft = hostDims.width + SECTION_GAP;
   const primaryWidth =
     primary.length > 0 ? primary.length * (serviceDims.width + gapX) - gapX : 0;
   const othersColumns =
     others.length === 0
       ? 0
-      : others.length === 1
-        ? 1
-        : Math.min(5, Math.max(2, Math.ceil(Math.sqrt(others.length * 1.7))));
-  const othersRows =
-    othersColumns > 0 ? Math.ceil(others.length / othersColumns) : 0;
+      : Math.min(
+          others.length === 1
+            ? 1
+            : Math.min(5, Math.max(2, Math.ceil(Math.sqrt(others.length * 1.7)))),
+          columnsFitWidth(
+            serviceDims.width,
+            maxWidth == null ? undefined : maxWidth - laneLeft,
+          ),
+        );
   const othersWidth =
     othersColumns > 0 ? othersColumns * (serviceDims.width + gapX) - gapX : 0;
   const primaryHeight = primary.length > 0 ? serviceDims.height : 0;
-  const othersHeight =
-    othersRows > 0 ? othersRows * (serviceDims.height + gapY) - gapY : 0;
-  const sectionGap = primary.length > 0 && others.length > 0 ? 84 : 0;
-  const totalHeight = primaryHeight + sectionGap + othersHeight;
-  let cursorY = -totalHeight / 2;
+  const sectionGap = primary.length > 0 && others.length > 0 ? 64 : 0;
+  let cursorY = 0;
 
   if (primary.length > 0) {
     primary.forEach((node, index) => {
@@ -217,7 +261,7 @@ function computeHostServicesLayout(
     annotations.push({
       id: 'lane-primary-services',
       x: laneLeft,
-      y: cursorY - 36,
+      y: cursorY - LANE_HEADER,
       width: primaryWidth,
       text: '主服务',
       count: `TOP ${primary.length}`,
@@ -237,7 +281,7 @@ function computeHostServicesLayout(
     annotations.push({
       id: 'lane-other-services',
       x: laneLeft,
-      y: cursorY - 36,
+      y: cursorY - LANE_HEADER,
       width: Math.max(othersWidth, primaryWidth),
       text: primary.length > 0 ? '其他服务' : '服务',
       count: String(others.length),
@@ -262,38 +306,105 @@ function graphWithNodes(
 }
 
 /**
- * 容器车道。数量通常个位数，但 k8s 节点上几十个是常态 —— 与右栏服务同一套网格策略，
- * 否则一列堆 30 张卡会把整图压成一团。
+ * 卡片网格列数：少量卡排成一行，多量卡优先用「不超过 4 行」的列数，
+ * 避免一列堆几十张把整张图压到看不清。
  */
-function placeContainerLane(
-  containers: HostProcessTopologyNode[],
-  x: number,
-  positions: Record<string, GraphPoint>,
-  annotations: LaneAnnotation[],
-) {
-  const dims = nodeDims('ContainerRuntime');
-  const columns = Math.max(1, Math.ceil(containers.length / RIGHT_LANE_MAX_ROWS));
-  const rows = Math.ceil(containers.length / columns);
-  const stepX = dims.width + CARD_GAP;
-  const stepY = dims.height + 14;
-  const gridHeight = rows * stepY - 14;
+function gridColumns(count: number, maxColumns: number, targetRows = 4): number {
+  if (count <= 0) return 0;
+  const spread = Math.ceil(count / Math.max(1, targetRows));
+  return Math.max(1, Math.min(maxColumns, Math.max(Math.min(count, 4), spread)));
+}
 
-  containers.forEach((node, index) => {
-    const column = Math.floor(index / rows);
-    const row = index % rows;
+/** 给可用宽度能排下几列卡片（固定 1:1 卡片，不缩放）。没给宽度就不限制。 */
+function columnsFitWidth(dimsWidth: number, maxWidth: number | undefined): number {
+  if (maxWidth == null || !Number.isFinite(maxWidth)) return Number.POSITIVE_INFINITY;
+  return Math.max(1, Math.floor((maxWidth + CARD_GAP) / (dimsWidth + CARD_GAP)));
+}
+
+/** 把一组同尺寸卡片按行铺成网格，返回包围盒尺寸。 */
+function placeGrid(
+  nodes: HostProcessTopologyNode[],
+  dims: { width: number; height: number },
+  columns: number,
+  left: number,
+  top: number,
+  positions: Record<string, GraphPoint>,
+): { width: number; height: number } {
+  const rows = Math.max(1, Math.ceil(nodes.length / columns));
+  const width = columns * dims.width + Math.max(0, columns - 1) * CARD_GAP;
+  const height = rows * dims.height + (rows - 1) * CARD_GAP;
+  nodes.forEach((node, index) => {
+    const column = index % columns;
+    const row = Math.floor(index / columns);
     positions[node.id] = {
-      x: x + column * stepX,
-      y: -gridHeight / 2 + dims.height / 2 + row * stepY,
+      x: left + column * (dims.width + CARD_GAP) + dims.width / 2,
+      y: top + row * (dims.height + CARD_GAP) + dims.height / 2,
     };
   });
-  annotations.push({
-    id: 'lane-containers',
-    x: x - dims.width / 2,
-    y: -gridHeight / 2 - 36,
-    width: columns * stepX - CARD_GAP,
-    text: '容器',
-    count: String(containers.length),
-  });
+  return { width, height };
+}
+
+/**
+ * 第一条带：主机卡在左，网络接口在右侧铺成行。
+ *
+ * 返回这一带的宽高，后续几条带从它的下边继续排。
+ */
+function placeHostBand(
+  host: HostProcessTopologyNode,
+  segments: HostProcessTopologyNode[],
+  positions: Record<string, GraphPoint>,
+  annotations: LaneAnnotation[],
+  maxWidth?: number,
+  infoBoxes?: InfoBox[],
+  exposureHeight?: number | null,
+): { width: number; height: number } {
+  const hostDims = nodeDims(host.objectKind);
+  positions[host.id] = { x: hostDims.width / 2, y: hostDims.height / 2 };
+  let width = hostDims.width;
+  let height = hostDims.height;
+  let segmentsBottom = 0;
+
+  if (segments.length > 0) {
+    const dims = nodeDims('NetworkSegment');
+    const left = hostDims.width + SECTION_GAP;
+    const columns = Math.min(
+      gridColumns(segments.length, 4, 2),
+      columnsFitWidth(dims.width, maxWidth == null ? undefined : maxWidth - left),
+    );
+    const box = placeGrid(segments, dims, columns, left, 0, positions);
+    annotations.push({
+      id: 'lane-network',
+      x: left,
+      y: -LANE_HEADER,
+      width: box.width,
+      text: '网络接口',
+      count: String(segments.length),
+    });
+    width = Math.max(width, left + box.width);
+    height = Math.max(height, box.height);
+    segmentsBottom = box.height;
+  }
+
+  // 主机暴露面等附加信息卡放在主机右侧（网络接口下方），不挤在主机卡里。
+  if (exposureHeight != null && infoBoxes) {
+    const left = hostDims.width + SECTION_GAP;
+    const boxWidth =
+      maxWidth != null && Number.isFinite(maxWidth)
+        ? Math.max(320, maxWidth - left)
+        : 720;
+    const top = segments.length > 0 ? segmentsBottom + 20 : 0;
+    infoBoxes.push({
+      id: 'host-exposure',
+      x: left,
+      y: top,
+      width: boxWidth,
+      height: exposureHeight,
+    });
+    width = Math.max(width, left + boxWidth);
+    height = Math.max(height, top + exposureHeight);
+  }
+
+  return { width, height };
 }
 
 /**
@@ -341,12 +452,16 @@ function reachableWithinHostStar(
 }
 
 /**
- * 展开运行时之后的布局：主机 → 网段 / 运行时 → 进程分组。
+ * 展开运行时之后的布局：主机 + 网络接口 → 运行时 + 进程分组 → 容器。
  *
- * 默认的 dagre 会把 12 个分组竖着排成一列，整张图被迫缩到 39%，字全糊了。
- * 分组本来就是等宽的卡片，按两列网格铺开，宽度换高度，缩放能保住 0.8 以上。
+ * 以前同样按「主机居中、左右挂卡」排并画连线；与聚焦版式统一成从上到下的卡带，
+ * 不再画线。默认 dagre 会把 12 个分组竖着排成一列，整张图被迫缩到 39%，
+ * 分组按横向网格铺开，宽度换高度。
  */
-export function computeRuntimeLayout(graph: HostProcessTopologyGraph): FocusLayout | null {
+export function computeRuntimeLayout(
+  graph: HostProcessTopologyGraph,
+  maxWidth?: number,
+): FocusLayout | null {
   const hosts = graph.nodes.filter((node) => node.objectKind === 'HostInventory');
   if (hosts.length !== 1) return null;
 
@@ -372,34 +487,21 @@ export function computeRuntimeLayout(graph: HostProcessTopologyGraph): FocusLayo
   if (graph.nodes.some((node) => !allowed.has(node.objectKind))) return null;
 
   const host = hosts[0];
-  const hostDims = nodeDims(host.objectKind);
   const summaryDims = nodeDims('ProcessSummary');
   const groupDims = nodeDims('ProcessGroup');
-  const positions: Record<string, GraphPoint> = { [host.id]: { x: 0, y: 0 } };
+  const positions: Record<string, GraphPoint> = {};
   const annotations: LaneAnnotation[] = [];
 
-  placeNetworkLane(segments, hostDims, positions, annotations);
+  const hostBand = placeHostBand(host, segments, positions, annotations, maxWidth);
+  let cursorY = hostBand.height + BAND_GAP;
 
-  const summaryX = hostDims.width / 2 + 120 + summaryDims.width / 2;
-  positions[summary.id] = { x: summaryX, y: 0 };
-
-  const columns = Math.min(3, Math.max(1, Math.ceil(groups.length / 7)));
-  const rows = Math.ceil(groups.length / columns);
-  const columnGap = 16;
-  const rowGap = 16;
-  const gridWidth = columns * groupDims.width + (columns - 1) * columnGap;
-  const gridHeight = rows * groupDims.height + (rows - 1) * rowGap;
-  const gridLeft = summaryX + summaryDims.width / 2 + 96;
-  const gridTop = -gridHeight / 2;
-
-  groups.forEach((node, index) => {
-    const column = Math.floor(index / rows);
-    const row = index % rows;
-    positions[node.id] = {
-      x: gridLeft + column * (groupDims.width + columnGap) + groupDims.width / 2,
-      y: gridTop + row * (groupDims.height + rowGap) + groupDims.height / 2,
-    };
-  });
+  positions[summary.id] = { x: summaryDims.width / 2, y: cursorY + summaryDims.height / 2 };
+  const groupsLeft = summaryDims.width + SECTION_GAP;
+  const columns = Math.min(
+    gridColumns(groups.length, 4, 4),
+    columnsFitWidth(groupDims.width, maxWidth == null ? undefined : maxWidth - groupsLeft),
+  );
+  const groupBox = placeGrid(groups, groupDims, columns, groupsLeft, cursorY, positions);
 
   const totalGroups = Number(summary.properties.totalPrograms ?? groups.length);
   // 「+693 个分组」是伪节点，不能算进「已展示 12 组」里。
@@ -408,20 +510,34 @@ export function computeRuntimeLayout(graph: HostProcessTopologyGraph): FocusLayo
   ).length;
   annotations.push({
     id: 'lane-groups',
-    x: gridLeft,
-    y: gridTop - 36,
-    width: gridWidth,
+    x: groupsLeft,
+    y: cursorY - LANE_HEADER,
+    width: groupBox.width,
     text: '进程分组',
     count: `${shownGroups} / ${totalGroups.toLocaleString('zh-CN')}`,
   });
+  cursorY += Math.max(summaryDims.height, groupBox.height) + BAND_GAP;
 
-  // 容器是主机级事实，与进程分组没有从属关系：放在分组网格之后单独一列。
+  // 容器是主机级事实，与进程分组没有从属关系：单独占一条带。
   const containers = graph.nodes
     .filter((node) => node.objectKind === 'ContainerRuntime')
     .sort((a, b) => a.label.localeCompare(b.label, 'en'));
   if (containers.length > 0) {
-    const containerX = gridLeft + gridWidth + 96 + nodeDims('ContainerRuntime').width / 2;
-    placeContainerLane(containers, containerX, positions, annotations);
+    const dims = nodeDims('ContainerRuntime');
+    const containerColumns = Math.min(
+      gridColumns(containers.length, 8, 4),
+      columnsFitWidth(dims.width, maxWidth),
+    );
+    const containerBox = placeGrid(containers, dims, containerColumns, 0, cursorY, positions);
+    annotations.push({
+      id: 'lane-containers',
+      x: 0,
+      y: cursorY - LANE_HEADER,
+      width: containerBox.width,
+      text: '容器',
+      count: String(containers.length),
+    });
+    cursorY += containerBox.height + BAND_GAP;
   }
 
   centerComposition(positions, annotations, graph);
@@ -563,93 +679,8 @@ export function computeServiceLayout(graph: HostProcessTopologyGraph): FocusLayo
   return { positions, annotations };
 }
 
-function placeNetworkLane(
-  segments: HostProcessTopologyNode[],
-  hostDims: { width: number; height: number },
-  positions: Record<string, GraphPoint>,
-  annotations: LaneAnnotation[],
-) {
-  if (segments.length === 0) return;
-  const dims = nodeDims('NetworkSegment');
-  const x = -(hostDims.width / 2 + LANE_GAP + dims.width / 2);
-  const span = stackSpan(segments.length, dims.height, 14);
-  segments.forEach((node, index) => {
-    positions[node.id] = { x, y: -span / 2 + dims.height / 2 + index * (dims.height + 14) };
-  });
-  annotations.push({
-    id: 'lane-network',
-    x: x - dims.width / 2,
-    y: -span / 2 - 36,
-    width: dims.width,
-    text: '网络接口',
-    count: String(segments.length),
-  });
-}
-
 function stackSpan(count: number, height: number, gap: number) {
   return count * height + Math.max(0, count - 1) * gap;
-}
-
-/**
- * 数量多时的右栏：运行时卡片独占一列，服务按网格铺开。
- *
- * 一列堆 N 张卡片的问题这个文件里已经写过一次 ——「12 个分组竖排一列，整张图被迫缩到
- * 39%」。服务接上真实端口后一台开发机就是 28 个，不换网格会把整图压到 14%。
- *
- * 行数上限取 14：这个高度与左栏的网段列大致齐平，于是 28 个服务刚好两列，
- * 宽高两个方向都不吃亏。
- */
-function placeRightLaneGrid(
-  hostDims: { width: number; height: number },
-  summary: HostProcessTopologyNode | undefined,
-  right: HostProcessTopologyNode[],
-  positions: Record<string, GraphPoint>,
-  annotations: LaneAnnotation[],
-) {
-  const laneLeft = hostDims.width / 2 + LANE_GAP;
-  const others = right.filter((node) => node !== summary);
-
-  const columns = Math.max(1, Math.ceil(others.length / RIGHT_LANE_MAX_ROWS));
-  const rows = Math.max(1, Math.ceil(others.length / columns));
-  const cardWidth = Math.max(0, ...others.map((node) => nodeDims(node.objectKind).width));
-  const cardHeight = Math.max(0, ...others.map((node) => nodeDims(node.objectKind).height));
-  const stepX = cardWidth + CARD_GAP;
-  const stepY = cardHeight + CARD_GAP;
-  const gridHeight = others.length === 0 ? 0 : rows * stepY - CARD_GAP;
-  const summaryDims = summary ? nodeDims(summary.objectKind) : null;
-  const laneHeight = Math.max(gridHeight, summaryDims?.height ?? 0);
-
-  let cursorX = laneLeft;
-  if (summary && summaryDims) {
-    // 运行时卡片比服务卡高得多，混进网格会把行高撑乱；让它独占一列并垂直居中。
-    positions[summary.id] = { x: cursorX + summaryDims.width / 2, y: 0 };
-    cursorX += summaryDims.width + CARD_GAP * 2;
-  }
-
-  const gridTop = -gridHeight / 2;
-  others.forEach((node, index) => {
-    const column = Math.floor(index / rows);
-    const row = index % rows;
-    const dims = nodeDims(node.objectKind);
-    positions[node.id] = {
-      x: cursorX + column * stepX + dims.width / 2,
-      y: gridTop + row * stepY + dims.height / 2,
-    };
-  });
-
-  const laneWidth = cursorX + columns * stepX - CARD_GAP - laneLeft;
-  annotations.push({
-    id: 'lane-runtime',
-    x: laneLeft,
-    y: -laneHeight / 2 - 36,
-    width: laneWidth,
-    text: summary
-      ? '运行时与服务'
-      : others.every((node) => node.objectKind === 'ServiceEntity')
-        ? '服务'
-        : '关联对象',
-    count: summary ? `${summaryCount(summary).toLocaleString('zh-CN')} 进程` : String(others.length),
-  });
 }
 
 function summaryCount(summary: HostProcessTopologyNode | undefined): number {
@@ -663,6 +694,7 @@ function centerComposition(
   positions: Record<string, GraphPoint>,
   annotations: LaneAnnotation[],
   graph: HostProcessTopologyGraph,
+  infoBoxes: InfoBox[] = [],
 ) {
   const kindById = new Map(graph.nodes.map((node) => [node.id, node.objectKind]));
   let minX = Infinity;
@@ -676,6 +708,12 @@ function centerComposition(
     maxX = Math.max(maxX, point.x + dims.width / 2);
     minY = Math.min(minY, point.y - dims.height / 2);
     maxY = Math.max(maxY, point.y + dims.height / 2);
+  }
+  for (const box of infoBoxes) {
+    minX = Math.min(minX, box.x);
+    maxX = Math.max(maxX, box.x + box.width);
+    minY = Math.min(minY, box.y);
+    maxY = Math.max(maxY, box.y + box.height);
   }
 
   const dx = -((minX + maxX) / 2);
@@ -692,6 +730,10 @@ function centerComposition(
     annotation.x += dx;
     annotation.y += dy;
   }
+  for (const box of infoBoxes) {
+    box.x += dx;
+    box.y += dy;
+  }
 }
 
 /**
@@ -705,6 +747,8 @@ export function computeOverviewLayout(
   graph: HostProcessTopologyGraph,
   /** 画布宽高比（宽 / 高）。不传按 16:9 算。 */
   targetAspect = 1.6,
+  /** 可用宽度（px）：主机网格列数同样不能超过它。 */
+  maxWidth?: number,
 ): FocusLayout | null {
   const hosts = graph.nodes
     .filter((node) => node.objectKind === 'HostInventory')
@@ -736,6 +780,12 @@ export function computeOverviewLayout(
   const OVERVIEW_TARGET_ASPECT = Math.min(2.6, Math.max(1, aspect));
   const columns = Math.min(
     8,
+    maxWidth == null || !Number.isFinite(maxWidth)
+      ? Number.POSITIVE_INFINITY
+      : Math.max(
+          1,
+          Math.floor((maxWidth + OVERVIEW_HOST_GAP) / (hostDims.width + OVERVIEW_HOST_GAP)),
+        ),
     Math.max(
       1,
       Math.ceil(

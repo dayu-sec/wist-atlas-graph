@@ -11,6 +11,7 @@ export * from './types/theme';
 export * from './utils/presentation';
 export * from './utils/status';
 export * from './utils/telemetry';
+export * from './utils/exposure';
 export * from './utils/search';
 export * from './utils/colors';
 export * from './utils/format';

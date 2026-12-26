@@ -88,6 +88,8 @@ export type TopologyViewState = {
   hostTopology: HostTopologyDto | null;
   selectedNode: HostProcessTopologyNode | null;
   primaryHostNode: HostProcessTopologyNode | null;
+  /** 主机详情要展示的那台主机：单主机视图 = 这台；总览 = 选中的主机（未选中为 null）。 */
+  hostDetailNode: HostProcessTopologyNode | null;
   hosts: HostSummaryDto[];
   hostId: string;
   loading: boolean;
@@ -534,7 +536,7 @@ export function useTopologyView(options: TopologyViewOptions): TopologyViewState
   }, [client, fixture, state.graph, expandedHosts, overviewGroupsByHost]);
 
   /**
-   * 运行时卡片有两种意图：点卡片是「看详情」，点卡片底部的「展开进程分组」才是「铺开」。
+   * 运行时卡片：双击卡片展开 / 收起进程分组，点其他区域是「看详情」。
    */
   const expandNode = useCallback(
     (nodeId: string) => {
@@ -806,6 +808,7 @@ export function useTopologyView(options: TopologyViewOptions): TopologyViewState
     hostTopology: state.hostTopology,
     selectedNode,
     primaryHostNode,
+    hostDetailNode,
     hosts,
     hostId,
     loading: state.loading,

@@ -34,8 +34,27 @@ export default function TopologyCanvasView({ view, theme, className = '' }: Prop
   const stageRef = useRef<HTMLDivElement>(null);
   const [cardBox, setCardBox] = useState<{ id: string; style: CSSProperties } | null>(null);
 
+  // 主机详情与其他节点并回同一套悬浮详情卡（长按 / 快捷操作弹卡）。
+  const cardNode = view.cardNode;
+
+  // 主机拓扑可能与当前图不同步（切主机时旧请求还在返回）：只在它真的属于
+  // 当前单主机图时才拿来渲染主机卡 / 暴露面信息卡，避免串用旧主机的数据。
+  const singleHostNodes = view.graphNodes.filter((node) => node.objectKind === 'HostInventory');
+  const activeHostTopology =
+    singleHostNodes.length === 1 &&
+    view.hostTopology &&
+    view.hostTopology.host.id === singleHostNodes[0].objectId
+      ? view.hostTopology
+      : null;
+
+  const openDetailCard = (nodeId: string) => {
+    const node = view.displayGraph?.nodes.find((item) => item.id === nodeId);
+    if (!node) return;
+    view.openCard(nodeId);
+  };
+
   useEffect(() => {
-    const node = view.cardNode;
+    const node = cardNode;
     const stage = stageRef.current;
     if (!node || !stage) {
       setCardBox(null);
@@ -68,7 +87,7 @@ export default function TopologyCanvasView({ view, theme, className = '' }: Prop
     place();
     window.addEventListener('resize', place);
     return () => window.removeEventListener('resize', place);
-  }, [view.cardNode]);
+  }, [cardNode]);
 
   const requestCenter = (nodeId: string | null) => {
     setCenterTarget({
@@ -89,7 +108,6 @@ export default function TopologyCanvasView({ view, theme, className = '' }: Prop
           graph={view.displayGraph}
           selectedNodeId={view.selectedNodeId}
           onSelectNode={view.selectNode}
-          onExpandNode={view.expandNode}
           searchQuery={view.searchQuery}
           layerVisibility={view.layerVisibility}
           processFilter={view.processFilter}
@@ -97,14 +115,15 @@ export default function TopologyCanvasView({ view, theme, className = '' }: Prop
           agentFilter={view.isOverview ? view.agentFilter : 'all'}
           networkFocusId={view.networkFocus?.id ?? null}
           scannedAt={view.scannedAt}
-          hostArch={view.hostTopology?.host.arch ?? null}
+          hostArch={activeHostTopology?.host.arch ?? null}
+          hostTopology={activeHostTopology}
           loading={view.loading}
           theme={theme}
           telemetry={view.telemetry}
           focusNodeId={view.focusNodeId}
           onFocusNode={view.focusNode}
-          onLongPress={view.openCard}
-          cardOpen={Boolean(view.cardNode)}
+          onLongPress={openDetailCard}
+          cardOpen={Boolean(cardNode)}
           hostMetrics={view.hostMetrics}
           onOpenHost={view.drillIntoHost}
           centerTarget={centerTarget}
@@ -201,22 +220,21 @@ export default function TopologyCanvasView({ view, theme, className = '' }: Prop
       <NodeDetailPanel
         variant="card"
         style={cardBox?.style}
-        node={cardBox?.id === view.cardNode?.id ? view.cardNode : null}
+        node={cardBox?.id === cardNode?.id ? cardNode : null}
         graph={view.displayGraph}
         hostTopology={view.hostTopology}
         processViewMode={view.processViewMode}
         loadedProcessGroups={view.loadedProcessGroups}
         onClose={view.closeCard}
-        onCenter={() => requestCenter(view.cardNode?.id ?? null)}
+        onCenter={() => requestCenter(cardNode?.id ?? null)}
         onOpenNetwork={view.openNetwork}
         onOpenService={view.openService}
         onFocusHost={(hostObjectId) => view.setHostId(hostObjectId)}
-        onExpand={view.expandNode}
         status={view.selectedStatus}
         telemetry={view.selectedTelemetry}
         demo={view.telemetry.demo}
-        focused={Boolean(view.cardNode && view.focusNodeId === view.cardNode.id)}
-        onFocus={() => view.cardNode && view.focusNode(view.cardNode.id)}
+        focused={Boolean(cardNode && view.focusNodeId === cardNode.id)}
+        onFocus={() => cardNode && view.focusNode(cardNode.id)}
         onExitFocus={view.clearFocus}
       />
     </GraphRoot>
