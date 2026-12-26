@@ -8,7 +8,7 @@ import type {
 } from '../index';
 import { getNodeStyle } from '../index';
 import { hasAgentd } from '../index';
-import { formatAddressFamily, parseTopPrograms } from '../index';
+import { formatAddressFamily, foldedServiceInstances, parseTopPrograms } from '../index';
 import { basename, formatCount, formatRelative, truncate } from '../index';
 import { formatMbps, type NodeTelemetry } from '../index';
 import {
@@ -664,14 +664,17 @@ function ServiceDetail({
   const endpoints = endpointStrings(node.properties);
   const instanceCount = asNumber(node.properties.instanceCount);
 
-  // 实例和主机都从图里反查，不从节点属性重建：属性只保证「这个节点自己知道什么」，
-  // 而「还跑在哪些主机上」本来就是图上的事实。
+  // 实例优先取显示装配折进服务的 `properties.instances`；未折叠的图仍从边反查。
   const instanceIds = new Set(
     (graph?.edges ?? [])
       .filter((edge) => edge.edgeKind === 'service_instance_assoc' && edge.target === node.id)
       .map((edge) => edge.source),
   );
-  const instances = (graph?.nodes ?? []).filter((item) => instanceIds.has(item.id));
+  const folded = foldedServiceInstances(node.properties);
+  const instances: { id: string; label: string; properties: Record<string, unknown> }[] =
+    folded.length > 0
+      ? folded
+      : (graph?.nodes ?? []).filter((item) => instanceIds.has(item.id));
   const hostCount = (graph?.nodes ?? []).filter((item) => item.objectKind === 'HostInventory').length;
 
   return (
@@ -772,7 +775,6 @@ function ContainerDetail({
   const runtimeNamespace = asString(node.properties.runtimeNamespace);
   const externalRef = asString(node.properties.externalRef);
 
-  // 实例从图上反查：容器里监听了什么，是这张图的主题。
   const instanceIds = new Set(
     (graph?.edges ?? [])
       .filter(
@@ -781,6 +783,11 @@ function ContainerDetail({
       .map((edge) => edge.target),
   );
   const instances = (graph?.nodes ?? []).filter((item) => instanceIds.has(item.id));
+  // 实例已折进服务卡时，端点列表由显示装配挂在容器属性上。
+  const foldedLabels = Array.isArray(node.properties.instanceLabels)
+    ? node.properties.instanceLabels.filter((item): item is string => typeof item === 'string')
+    : [];
+  const endpointLabels = foldedLabels.length > 0 ? foldedLabels : instances.map((item) => item.label);
 
   // 进程不从图上找：进程节点只有展开分组后才上画布。
   // 主机的进程表已经在内存里（`process_runtime_state.container_id`），直接筛就行。
@@ -812,14 +819,14 @@ function ContainerDetail({
         </Section>
       )}
 
-      <Section title={`监听端点（${instances.length}）`}>
-        {instances.length === 0 ? (
+      <Section title={`监听端点（${endpointLabels.length}）`}>
+        {endpointLabels.length === 0 ? (
           <p className="text-[11px] text-ink-faint">这个容器没有采集到监听端口</p>
         ) : (
           <ul className="space-y-1">
-            {instances.map((instance) => (
-              <li key={instance.id} className="font-mono text-[10.5px] text-ink-soft">
-                {instance.label}
+            {endpointLabels.map((label, index) => (
+              <li key={`${label}-${index}`} className="font-mono text-[10.5px] text-ink-soft">
+                {label}
               </li>
             ))}
           </ul>

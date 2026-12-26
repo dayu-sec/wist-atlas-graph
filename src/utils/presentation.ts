@@ -15,14 +15,66 @@ export const NODE_DIMS: Record<NodeKind, { width: number; height: number }> = {
   ProcessSummary: { width: 320, height: 272 },
   ProcessGroup: { width: 224, height: 60 },
   ProcessRuntime: { width: 176, height: 44 },
-  ServiceEntity: { width: 244, height: 88 },
+  ServiceEntity: { width: 240, height: 88 },
   ServiceInstance: { width: 208, height: 56 },
   ContainerRuntime: { width: 240, height: 78 },
   Subject: { width: 184, height: 56 },
 };
 
-export function nodeDims(kind: NodeKind) {
-  return NODE_DIMS[kind] ?? { width: 200, height: 56 };
+/** 服务卡下半段（实例行）的版式参数：与卡片渲染共用一份，布局与 DOM 才不会错位。 */
+export const SERVICE_CARD_INSTANCE_ROW_HEIGHT = 24;
+export const SERVICE_CARD_INSTANCE_PAD = 12;
+export const SERVICE_CARD_INSTANCE_LIMIT = 4;
+const SERVICE_CARD_DIVIDER_HEIGHT = 1;
+
+/** 折叠进服务卡的实例（显示装配产物，不是后端原始属性）。 */
+export type FoldedServiceInstance = {
+  id: string;
+  label: string;
+  properties: Record<string, unknown>;
+};
+
+export function foldedServiceInstances(properties: Record<string, unknown>): FoldedServiceInstance[] {
+  const raw = properties.instances;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item) =>
+      typeof item === 'object' && item !== null ? (item as Record<string, unknown>) : null,
+    )
+    .filter((item): item is Record<string, unknown> => Boolean(item))
+    .map((item) => ({
+      id: String(item.id ?? ''),
+      label: String(item.label ?? ''),
+      properties:
+        typeof item.properties === 'object' && item.properties !== null
+          ? (item.properties as Record<string, unknown>)
+          : {},
+    }))
+    .filter((item) => Boolean(item.id) || Boolean(item.label));
+}
+
+/** 卡片下半段要渲染的行数（超过上限收成一行「+N」）。 */
+export function serviceCardInstanceRows(instanceCount: number): number {
+  if (instanceCount <= 0) return 0;
+  return (
+    Math.min(instanceCount, SERVICE_CARD_INSTANCE_LIMIT) +
+    (instanceCount > SERVICE_CARD_INSTANCE_LIMIT ? 1 : 0)
+  );
+}
+
+export function nodeDims(kind: NodeKind, properties?: Record<string, unknown>) {
+  const dims = NODE_DIMS[kind] ?? { width: 200, height: 56 };
+  if (kind !== 'ServiceEntity' || !properties) return dims;
+  const rows = serviceCardInstanceRows(foldedServiceInstances(properties).length);
+  if (rows === 0) return dims;
+  return {
+    ...dims,
+    height:
+      dims.height +
+      SERVICE_CARD_DIVIDER_HEIGHT +
+      SERVICE_CARD_INSTANCE_PAD +
+      rows * SERVICE_CARD_INSTANCE_ROW_HEIGHT,
+  };
 }
 
 /** 主机、网段、运行时这些「版式块」的圆角与卡片语言保持一致。 */

@@ -1,5 +1,5 @@
 import type { HostProcessTopologyGraph, HostProcessTopologyNode } from '../types/domain';
-import { nodeDims } from './presentation';
+import { foldedServiceInstances, nodeDims } from './presentation';
 
 export type GraphPoint = { x: number; y: number };
 
@@ -32,10 +32,10 @@ export type FocusLayout = {
  * 焦点版式的叶子数上限。
  *
  * 它现在是**防呆**用的（避免把几百个节点硬套进三栏），不再是版式质量的门槛 ——
- * 数量由右栏网格消化。服务展开后一台机器就是 30~40 个叶子，卡在 20 会让
- * 「点开查看全部」直接退回 dagre 的一列竖排。
+ * 数量由网格消化。服务全部上画布后，一台主机 40~60 个服务 + 几十个容器是常态，
+ * 卡在 64 会让大主机直接退回 dagre 的一列竖排。
  */
-const FOCUS_LEAF_LIMIT = 64;
+const FOCUS_LEAF_LIMIT = 512;
 const LANE_GAP = 132;
 /** 总览网格里两张主机卡之间留多少。 */
 const OVERVIEW_HOST_GAP = 32;
@@ -47,6 +47,10 @@ const SECTION_GAP = 32;
 const BAND_GAP = 44;
 /** 分区标题相对卡片顶边的高度（与画布标题渲染偏移保持一致）。 */
 const LANE_HEADER = 36;
+/** 「暴露面」信息卡的最小宽度：监听 / 可达两列再窄就挤成一团了。 */
+const EXPOSURE_MIN_WIDTH = 320;
+/** 没有任何卡片带可对齐时（只有主机卡）暴露面信息卡的默认宽度。 */
+const EXPOSURE_DEFAULT_WIDTH = 720;
 
 /**
  * 「聚焦视图」布局：一台主机 + 一圈直连对象。
@@ -132,6 +136,9 @@ export function computeFocusLayout(
     infoBoxes,
     exposureHeight,
   );
+  // 整张图最宽那条卡带的右边界（不含暴露面信息卡）：信息卡要收到这条边上，
+  // 不能独自撑满可用宽度，否则上下卡带右边会空出一竖条。
+  let contentRight = hostBand.width;
   let cursorY = hostBand.height + BAND_GAP;
 
   if (containers.length > 0) {
@@ -141,6 +148,7 @@ export function computeFocusLayout(
       columnsFitWidth(dims.width, maxWidth),
     );
     const box = placeGrid(containers, dims, columns, 0, cursorY, positions);
+    contentRight = Math.max(contentRight, box.width);
     annotations.push({
       id: 'lane-containers',
       x: 0,
@@ -154,53 +162,197 @@ export function computeFocusLayout(
 
   if (right.length > 0) {
     const summary = right.find((node) => node.objectKind === 'ProcessSummary');
-    const others = right.filter((node) => node !== summary);
+    const nonSummary = right.filter((node) => node !== summary);
+    const services = nonSummary
+      .filter((node) => node.objectKind === 'ServiceEntity')
+      .sort((left, right) => {
+        // 溢出 / 收起占位卡永远排最后：它不是一个服务，不能按名字插进服务卡中间。
+        const leftCollapsed = left.properties.collapsed === true;
+        const rightCollapsed = right.properties.collapsed === true;
+        if (leftCollapsed !== rightCollapsed) return leftCollapsed ? 1 : -1;
+        const leftRank = Number(left.properties.primaryRank ?? 0);
+        const rightRank = Number(right.properties.primaryRank ?? 0);
+        if (leftRank > 0 || rightRank > 0) {
+          if (leftRank === 0) return 1;
+          if (rightRank === 0) return -1;
+          if (leftRank !== rightRank) return leftRank - rightRank;
+        }
+        return left.label.localeCompare(right.label, 'en');
+      });
+    const serviceIds = new Set(services.map((node) => node.id));
+    const instancesByService = new Map<string, HostProcessTopologyNode[]>();
+    const orphanInstances: HostProcessTopologyNode[] = [];
+    for (const node of nonSummary) {
+      if (node.objectKind !== 'ServiceInstance') continue;
+      const edge = graph.edges.find(
+        (item) =>
+          item.edgeKind === 'service_instance_assoc' &&
+          item.source === node.id &&
+          serviceIds.has(item.target),
+      );
+      if (!edge) {
+        orphanInstances.push(node);
+        continue;
+      }
+      const bucket = instancesByService.get(edge.target) ?? [];
+      bucket.push(node);
+      instancesByService.set(edge.target, bucket);
+    }
+    const otherNodes = [
+      ...nonSummary.filter(
+        (node) => node.objectKind !== 'ServiceEntity' && node.objectKind !== 'ServiceInstance',
+      ),
+      ...orphanInstances,
+    ];
+    const serviceCards = services.filter((node) => node.properties.collapsed !== true);
+    const serviceCount = serviceCards.length;
+    const instanceCount =
+      serviceCards.reduce(
+        (sum, service) => sum + foldedServiceInstances(service.properties).length,
+        0,
+      ) + [...instancesByService.values()].reduce((sum, bucket) => sum + bucket.length, 0);
+    const bandTop = cursorY;
+    let bandBottom = cursorY;
     let bandWidth = 0;
-    let bandHeight = 0;
-    let othersLeft = 0;
+    let servicesLeft = 0;
 
     if (summary) {
       const dims = nodeDims(summary.objectKind);
-      positions[summary.id] = { x: dims.width / 2, y: cursorY + dims.height / 2 };
+      positions[summary.id] = { x: dims.width / 2, y: bandTop + dims.height / 2 };
       bandWidth = dims.width;
-      bandHeight = dims.height;
-      othersLeft = dims.width + SECTION_GAP;
-    }
-    if (others.length > 0) {
-      const dims = {
-        width: Math.max(...others.map((node) => nodeDims(node.objectKind).width)),
-        height: Math.max(...others.map((node) => nodeDims(node.objectKind).height)),
-      };
-      const columns = Math.min(
-        gridColumns(others.length, 6, 4),
-        columnsFitWidth(dims.width, maxWidth == null ? undefined : maxWidth - othersLeft),
-      );
-      const box = placeGrid(others, dims, columns, othersLeft, cursorY, positions);
-      bandWidth = Math.max(bandWidth, othersLeft + box.width);
-      bandHeight = Math.max(bandHeight, box.height);
+      bandBottom = Math.max(bandBottom, bandTop + dims.height);
+      servicesLeft = dims.width + SECTION_GAP;
     }
 
-    annotations.push({
-      id: 'lane-runtime',
-      x: 0,
-      y: cursorY - LANE_HEADER,
-      width: bandWidth,
-      text: summary
-        ? others.length > 0
-          ? '运行时与服务'
-          : '运行时'
-        : others.every((node) => node.objectKind === 'ServiceEntity')
-          ? '服务'
-          : '关联对象',
-      count: summary
-        ? `${summaryCount(summary).toLocaleString('zh-CN')} 进程`
-        : String(others.length),
-    });
-    cursorY += bandHeight + BAND_GAP;
+    // 服务与实例合成一张上下两段的卡片：上半段是服务、下半段是它的实例行。
+    // 实例已经在显示装配阶段折进 `properties.instances`；这里仍兼容未折叠的输入（
+    // 实例节点单独传入时按旧行为竖排在服务下方）。
+    if (services.length > 0) {
+      const serviceDims = nodeDims('ServiceEntity');
+      const instanceDims = nodeDims('ServiceInstance');
+      const INSTANCE_GAP = 10;
+      const blocks = services.map((service) => {
+        const instances = instancesByService.get(service.id) ?? [];
+        const serviceHeight = nodeDims('ServiceEntity', service.properties).height;
+        const instancesHeight =
+          instances.length > 0
+            ? INSTANCE_GAP +
+              instances.length * instanceDims.height +
+              (instances.length - 1) * INSTANCE_GAP
+            : 0;
+        return {
+          service,
+          instances,
+          serviceHeight,
+          height: serviceHeight + instancesHeight,
+        };
+      });
+      const columns = Math.min(
+        gridColumns(blocks.length, 8, 4),
+        columnsFitWidth(serviceDims.width, maxWidth == null ? undefined : maxWidth - servicesLeft),
+      );
+      let rowTop = bandTop;
+      for (let start = 0; start < blocks.length; start += columns) {
+        const row = blocks.slice(start, start + columns);
+        const rowHeight = Math.max(...row.map((block) => block.height));
+        row.forEach((block, column) => {
+          const left = servicesLeft + column * (serviceDims.width + CARD_GAP);
+          const centerX = left + serviceDims.width / 2;
+          positions[block.service.id] = {
+            x: centerX,
+            y: rowTop + block.serviceHeight / 2,
+          };
+          block.instances.forEach((instance, index) => {
+            positions[instance.id] = {
+              x: centerX,
+              y:
+                rowTop +
+                block.serviceHeight +
+                INSTANCE_GAP +
+                index * (instanceDims.height + INSTANCE_GAP) +
+                instanceDims.height / 2,
+            };
+          });
+          bandWidth = Math.max(bandWidth, left + serviceDims.width);
+        });
+        rowTop += rowHeight + CARD_GAP;
+      }
+      bandBottom = Math.max(bandBottom, rowTop - CARD_GAP);
+
+      annotations.push({
+        id: 'lane-runtime',
+        x: 0,
+        y: bandTop - LANE_HEADER,
+        width: bandWidth,
+        text: summary ? '运行时与服务' : '服务',
+        count: summary
+          ? `${summaryCount(summary).toLocaleString('zh-CN')} 进程`
+          : instanceCount > 0
+            ? `${serviceCount} 服务 · ${instanceCount} 实例`
+            : String(serviceCount),
+      });
+    }
+
+    if (otherNodes.length > 0) {
+      const otherTop = services.length > 0 ? bandBottom + BAND_GAP : bandTop;
+      const dims = {
+        width: Math.max(...otherNodes.map((node) => nodeDims(node.objectKind).width)),
+        height: Math.max(...otherNodes.map((node) => nodeDims(node.objectKind).height)),
+      };
+      const columns = Math.min(
+        gridColumns(otherNodes.length, 6, 4),
+        columnsFitWidth(dims.width, maxWidth == null ? undefined : maxWidth - servicesLeft),
+      );
+      const box = placeGrid(otherNodes, dims, columns, servicesLeft, otherTop, positions);
+      bandWidth = Math.max(bandWidth, servicesLeft + box.width);
+      bandBottom = Math.max(bandBottom, otherTop + box.height);
+      annotations.push({
+        id: services.length > 0 ? 'lane-runtime-other' : 'lane-runtime',
+        x: services.length > 0 ? servicesLeft : 0,
+        y: (services.length > 0 ? otherTop : bandTop) - LANE_HEADER,
+        width: services.length > 0 ? box.width : bandWidth,
+        text: services.length > 0 ? '关联对象' : summary ? '运行时' : '关联对象',
+        count: services.length > 0
+          ? String(otherNodes.length)
+          : summary
+            ? `${summaryCount(summary).toLocaleString('zh-CN')} 进程`
+            : String(otherNodes.length),
+      });
+    } else if (services.length === 0) {
+      annotations.push({
+        id: 'lane-runtime',
+        x: 0,
+        y: bandTop - LANE_HEADER,
+        width: bandWidth,
+        text: summary ? '运行时' : '关联对象',
+        count: summary ? `${summaryCount(summary).toLocaleString('zh-CN')} 进程` : '0',
+      });
+    }
+
+    contentRight = Math.max(contentRight, bandWidth);
+    cursorY = bandBottom + BAND_GAP;
   }
+
+  if (hostBand.exposure) alignInfoBoxRightEdge(hostBand.exposure, contentRight, maxWidth);
 
   centerComposition(positions, annotations, graph, infoBoxes);
   return { positions, annotations, infoBoxes };
+}
+
+/**
+ * 信息卡（暴露面）的右边界与卡片带对齐。
+ *
+ * 宽度按「最宽卡带的右边界」算而不是可用宽度：卡带是固定宽度的卡片网格，列数凑不满
+ * 可用宽度时会短一截，信息卡若单独铺到右边缘，看起来就像布局没对齐。
+ * 可用宽度仍是上界；最小宽度是下界（下界优先于上界，太窄时宁可横向滚动）。
+ */
+function alignInfoBoxRightEdge(box: InfoBox, contentRight: number, maxWidth?: number) {
+  const target = Math.max(EXPOSURE_MIN_WIDTH, contentRight - box.x);
+  if (maxWidth != null && Number.isFinite(maxWidth)) {
+    box.width = Math.max(EXPOSURE_MIN_WIDTH, Math.min(target, maxWidth - box.x));
+    return;
+  }
+  box.width = target;
 }
 
 function isPrimaryService(node: HostProcessTopologyNode): boolean {
@@ -357,12 +509,13 @@ function placeHostBand(
   maxWidth?: number,
   infoBoxes?: InfoBox[],
   exposureHeight?: number | null,
-): { width: number; height: number } {
+): { width: number; height: number; exposure?: InfoBox } {
   const hostDims = nodeDims(host.objectKind);
   positions[host.id] = { x: hostDims.width / 2, y: hostDims.height / 2 };
   let width = hostDims.width;
   let height = hostDims.height;
   let segmentsBottom = 0;
+  let segmentsWidth = 0;
 
   if (segments.length > 0) {
     const dims = nodeDims('NetworkSegment');
@@ -383,28 +536,30 @@ function placeHostBand(
     width = Math.max(width, left + box.width);
     height = Math.max(height, box.height);
     segmentsBottom = box.height;
+    segmentsWidth = box.width;
   }
 
   // 主机暴露面等附加信息卡放在主机右侧（网络接口下方），不挤在主机卡里。
+  // 宽度只给一个占位值：等整张图的卡带都摆完，再由 alignInfoBoxRightEdge 对齐右边界。
+  let exposure: InfoBox | undefined;
   if (exposureHeight != null && infoBoxes) {
     const left = hostDims.width + SECTION_GAP;
-    const boxWidth =
-      maxWidth != null && Number.isFinite(maxWidth)
-        ? Math.max(320, maxWidth - left)
-        : 720;
     const top = segments.length > 0 ? segmentsBottom + 20 : 0;
-    infoBoxes.push({
+    exposure = {
       id: 'host-exposure',
       x: left,
       y: top,
-      width: boxWidth,
+      width: Math.max(
+        EXPOSURE_MIN_WIDTH,
+        segmentsWidth > 0 ? segmentsWidth : EXPOSURE_DEFAULT_WIDTH,
+      ),
       height: exposureHeight,
-    });
-    width = Math.max(width, left + boxWidth);
+    };
+    infoBoxes.push(exposure);
     height = Math.max(height, top + exposureHeight);
   }
 
-  return { width, height };
+  return { width, height, exposure };
 }
 
 /**
@@ -737,11 +892,14 @@ function centerComposition(
 }
 
 /**
- * 「全部主机」总览版式：共享网段在左，主机按视口宽高比铺成网格。
+ * 「全部主机」总览版式：共享网段在上方一条带，主机在下方按视口宽高比铺成网格。
  *
  * 旧版多主机图走 dagre，结果是一条竖列 —— 8 台主机加几十个接口节点会被压到 20% 缩放，
  * 字全糊。总览的信息层级其实只有两层：主机、以及被多台主机共享的网段
  * （只属于某台主机的接口在装配阶段就被收起来了，见 `buildDisplayGraph`）。
+ *
+ * 网段带放上面而不是左侧竖车道：网段数量一多（十几条共享网段很常见）竖车道会拉到十几行，
+ * 把主机网格挤到右侧还撑高整张图；横着铺在上方只占一两行。
  */
 export function computeOverviewLayout(
   graph: HostProcessTopologyGraph,
@@ -795,57 +953,64 @@ export function computeOverviewLayout(
       ),
     ),
   );
-  const rows = Math.ceil(hosts.length / columns);
   const gridWidth = columns * hostDims.width + (columns - 1) * OVERVIEW_HOST_GAP;
-  const gridHeight = rows * hostDims.height + (rows - 1) * OVERVIEW_HOST_GAP;
 
   const positions: Record<string, GraphPoint> = {};
   const annotations: LaneAnnotation[] = [];
-
-  hosts.forEach((node, index) => {
-    const column = index % columns;
-    const row = Math.floor(index / columns);
-    positions[node.id] = {
-      x: -gridWidth / 2 + hostDims.width / 2 + column * (hostDims.width + OVERVIEW_HOST_GAP),
-      y: -gridHeight / 2 + hostDims.height / 2 + row * (hostDims.height + OVERVIEW_HOST_GAP),
-    };
-  });
+  const hostLeft = -gridWidth / 2;
+  let cursorY = 0;
 
   if (segments.length > 0) {
     const dims = nodeDims('NetworkSegment');
-    const maxRows = Math.max(
-      1,
-      Math.min(8, Math.floor((gridHeight + OVERVIEW_SEGMENT_GAP) / (dims.height + OVERVIEW_SEGMENT_GAP))),
+    // 网段带横着铺：按可用宽度算列数（上限 8 列）；没给宽度就收在主机网格宽内。
+    const bandLimit =
+      maxWidth != null && Number.isFinite(maxWidth) ? Math.max(maxWidth, dims.width) : gridWidth;
+    const segColumns = Math.min(
+      8,
+      segments.length,
+      Math.max(
+        1,
+        Math.floor((bandLimit + OVERVIEW_SEGMENT_GAP) / (dims.width + OVERVIEW_SEGMENT_GAP)),
+      ),
     );
-    const segColumns = Math.ceil(segments.length / maxRows);
+    const segRows = Math.ceil(segments.length / segColumns);
     const laneWidth = segColumns * dims.width + (segColumns - 1) * OVERVIEW_SEGMENT_GAP;
-    const laneLeft = -gridWidth / 2 - LANE_GAP - laneWidth;
-    const visibleRows = Math.min(segments.length, maxRows);
-    const laneHeight = visibleRows * dims.height + (visibleRows - 1) * OVERVIEW_SEGMENT_GAP;
+    const laneHeight = segRows * dims.height + (segRows - 1) * OVERVIEW_SEGMENT_GAP;
+    const laneLeft = -laneWidth / 2;
 
     segments.forEach((node, index) => {
-      const column = Math.floor(index / maxRows);
-      const row = index % maxRows;
+      const column = index % segColumns;
+      const row = Math.floor(index / segColumns);
       positions[node.id] = {
         x: laneLeft + dims.width / 2 + column * (dims.width + OVERVIEW_SEGMENT_GAP),
-        y: -laneHeight / 2 + dims.height / 2 + row * (dims.height + OVERVIEW_SEGMENT_GAP),
+        y: cursorY + dims.height / 2 + row * (dims.height + OVERVIEW_SEGMENT_GAP),
       };
     });
 
     annotations.push({
       id: 'lane-overview-network',
       x: laneLeft,
-      y: -laneHeight / 2 - 36,
+      y: cursorY - LANE_HEADER,
       width: laneWidth,
       text: '共享网络',
       count: String(segments.length),
     });
+    cursorY += laneHeight + BAND_GAP;
   }
+
+  hosts.forEach((node, index) => {
+    const column = index % columns;
+    const row = Math.floor(index / columns);
+    positions[node.id] = {
+      x: hostLeft + hostDims.width / 2 + column * (hostDims.width + OVERVIEW_HOST_GAP),
+      y: cursorY + hostDims.height / 2 + row * (hostDims.height + OVERVIEW_HOST_GAP),
+    };
+  });
 
   annotations.push({
     id: 'lane-overview-hosts',
-    x: -gridWidth / 2,
-    y: -gridHeight / 2 - 36,
+    x: hostLeft,
+    y: cursorY - LANE_HEADER,
     width: gridWidth,
     text: '主机',
     count: String(hosts.length),

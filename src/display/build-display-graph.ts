@@ -5,6 +5,7 @@ import type {
   HostProcessTopologyNode,
   LoadedProcessGroupsState,
 } from '../types/domain';
+import type { FoldedServiceInstance } from '../utils/presentation';
 
 /**
  * 画布上「显示哪些节点」的装配规则。
@@ -26,13 +27,13 @@ export const PROCESS_GROUP_PAGE_SIZE = 20;
 
 export function buildDisplayGraph(
   source: HostProcessTopologyGraph | null,
-  expandedHosts: Set<string>,
-  expandedGroups: Set<string>,
-  expandedServices: Set<string>,
-  overviewGroupsByHost: Record<string, HostProcessGroupDto[]>,
-  truncatedGroupsByHost: Record<string, number>,
-  loadedGroupsByHost: Record<string, LoadedProcessGroupsState>,
-  groupPageLoadingByHost: Record<string, boolean>,
+  _expandedHosts: Set<string>,
+  _expandedGroups: Set<string>,
+  _expandedServices: Set<string>,
+  _overviewGroupsByHost: Record<string, HostProcessGroupDto[]>,
+  _truncatedGroupsByHost: Record<string, number>,
+  _loadedGroupsByHost: Record<string, LoadedProcessGroupsState>,
+  _groupPageLoadingByHost: Record<string, boolean>,
 ): HostProcessTopologyGraph | null {
   if (!source) return null;
 
@@ -163,6 +164,8 @@ export function buildDisplayGraph(
     for (const instanceEdge of serviceInstanceEdgesByInstance.get(edge.target) ?? []) {
       addNode(nodesById.get(instanceEdge.target));
       addEdge(instanceEdge);
+      // 容器带入的服务已经上画布，不再占主机服务的 TopN 名额，也不进溢出隐藏计数。
+      runtimeBoundServiceNodeIds.add(instanceEdge.target);
     }
   }
 
@@ -197,101 +200,7 @@ export function buildDisplayGraph(
         }
         continue;
       }
-
-      addNode(summaryNode);
-      addEdge(summaryEdge);
-
-      const isExpanded = expandedHosts.has(hostNodeId);
-      if (!isExpanded) continue;
-
-      const hostObjectId = summaryNode.objectId;
-      const visibleGroups = [
-        ...(overviewGroupsByHost[hostObjectId] ?? []),
-        ...(loadedGroupsByHost[hostObjectId]?.groups ?? []),
-      ];
-      const rankedGroupEdges = [...groupEdges].sort((left, right) => {
-        const leftNode = nodesById.get(left.target);
-        const rightNode = nodesById.get(right.target);
-        const leftCount = Number(leftNode?.properties.processCount ?? 0);
-        const rightCount = Number(rightNode?.properties.processCount ?? 0);
-        return rightCount - leftCount;
-      });
-      const visibleGroupEdges = visibleGroups.length > 0
-        ? rankedGroupEdges.filter((edge) => {
-            const node = nodesById.get(edge.target);
-            const executable = typeof node?.properties.executable === 'string'
-              ? node.properties.executable
-              : '';
-            return visibleGroups.some((group) => group.executable === executable);
-          })
-        : rankedGroupEdges.slice(0, PROCESS_GROUP_DISPLAY_LIMIT);
-      const visibleGroupEdgeIds = new Set(visibleGroupEdges.map((edge) => edge.id));
-
-      for (const groupEdge of visibleGroupEdges) {
-        const groupNode = nodesById.get(groupEdge.target);
-        if (!groupNode) continue;
-
-        addNode(groupNode);
-        addEdge(groupEdge);
-
-        const isGroupExpanded = expandedGroups.has(groupNode.id);
-        if (!isGroupExpanded) continue;
-
-        const groupedProcessEdges = processEdgesByGroup.get(groupNode.id) ?? [];
-        for (const processEdge of groupedProcessEdges.slice(0, PROCESS_EXPAND_LIMIT)) {
-          const processNode = nodesById.get(processEdge.target);
-          if (!processNode) continue;
-          addNode(processNode);
-          addEdge(processEdge);
-          visibleProcessNodeIds.add(processNode.id);
-        }
-      }
-
-      const totalGroups =
-        (
-          loadedGroupsByHost[hostObjectId]?.totalGroups
-          ?? ((overviewGroupsByHost[hostObjectId]?.length ?? 0) + (truncatedGroupsByHost[hostObjectId] ?? 0))
-        )
-        || rankedGroupEdges.length;
-      const hiddenGroupCount = Math.max(0, totalGroups - visibleGroupEdges.length);
-      if (hiddenGroupCount > 0) {
-        const hiddenProcessCount = rankedGroupEdges
-          .filter((edge) => !visibleGroupEdgeIds.has(edge.id))
-          .reduce((sum, edge) => {
-            const node = nodesById.get(edge.target);
-            return sum + Number(node?.properties.processCount ?? 0);
-          }, 0);
-        const overflowNodeId = `process-group-overflow:${hostNodeId}`;
-        addNode({
-          id: overflowNodeId,
-          objectKind: 'ProcessGroup',
-          objectId: summaryNode.objectId,
-          layer: 'resource',
-          label: groupPageLoadingByHost[hostObjectId]
-            ? `loading ${hiddenGroupCount} groups...`
-            : `+ ${hiddenGroupCount} groups`,
-          properties: {
-            collapsed: true,
-            hiddenGroups: hiddenGroupCount,
-            hiddenProcesses: hiddenProcessCount,
-            displayLimit: PROCESS_GROUP_DISPLAY_LIMIT,
-            fullGroupsLoading: Boolean(groupPageLoadingByHost[hostObjectId]),
-            loadedGroups: loadedGroupsByHost[hostObjectId]?.groups.length ?? 0,
-            totalGroups,
-            pageSize: loadedGroupsByHost[hostObjectId]?.limit ?? PROCESS_GROUP_PAGE_SIZE,
-            hasMore: loadedGroupsByHost[hostObjectId]?.hasMore ?? true,
-          },
-        });
-        addEdge({
-          id: `edge:${summaryNode.id}:${overflowNodeId}`,
-          edgeKind: 'host_process_assoc',
-          source: summaryNode.id,
-          target: overflowNodeId,
-          properties: {
-            collapsed: true,
-          },
-        });
-      }
+      // 运行时汇总卡（`ProcessSummary`）不再上画布：主机卡已包含进程/网段/容器/服务规模。
     }
   }
 
@@ -313,15 +222,15 @@ export function buildDisplayGraph(
   }
 
   for (const hostNodeId of visibleHostNodeIds) {
-    const hostNode = nodesById.get(hostNodeId);
+    // 容器 / 进程带入的服务已经在画布上了，这里只补宿主机自己剩下的服务：
+    // 全部上画布，不再做 TopN 截断，也不生成溢出占位卡。
     const serviceEdges = (hostServiceEdgesByHost.get(hostNodeId) ?? []).filter(
       (edge) => !runtimeBoundServiceNodeIds.has(edge.target),
     );
     if (serviceEdges.length === 0) continue;
 
-    // 画布是概览，不是清单：只放最值得看的几个，剩下的收进溢出节点。
-    // 主服务（后端标了 primaryRank 的 TOP3）优先占位，其次按「对外暴露的端点数」
-    // （0.0.0.0 / ::）—— 监听在回环上的服务再重要，也不如一个对外开的端口值得占画布。
+    // 主服务（后端标了 primaryRank 的 TOP3）优先排在前面，其次按「对外暴露的端点数」
+    // （0.0.0.0 / ::）—— 监听在回环上的服务再重要，也不如一个对外开的端口值得先看。
     const ranked = [...serviceEdges].sort((left, right) => {
       const leftNode = nodesById.get(left.target);
       const rightNode = nodesById.get(right.target);
@@ -344,47 +253,98 @@ export function buildDisplayGraph(
       return (leftNode?.label ?? '').localeCompare(rightNode?.label ?? '', 'en');
     });
 
-    const expanded = expandedServices.has(hostNodeId);
-    const visible = expanded ? ranked : ranked.slice(0, SERVICE_DISPLAY_LIMIT);
-    for (const serviceEdge of visible) {
+    for (const serviceEdge of ranked) {
       addNode(nodesById.get(serviceEdge.target));
       addEdge(serviceEdge);
     }
-
-    const hiddenCount = ranked.length - visible.length;
-    const needsOverflow = hiddenCount > 0 || (expanded && ranked.length > SERVICE_DISPLAY_LIMIT);
-    if (needsOverflow) {
-      const overflowNodeId = `${SERVICE_OVERFLOW_PREFIX}${hostNodeId}`;
-      const label = hiddenCount > 0 ? `+ ${hiddenCount} 个服务` : '收起列表';
-      addNode({
-        id: overflowNodeId,
-        objectKind: 'ServiceEntity',
-        objectId: hostNode?.objectId ?? '',
-        layer: 'resource',
-        label,
-        properties: {
-          collapsed: true,
-          name: label,
-          hiddenServices: hiddenCount,
-          totalServices: ranked.length,
-          displayLimit: SERVICE_DISPLAY_LIMIT,
-        },
-      });
-      addEdge({
-        id: `edge:${hostNodeId}:${overflowNodeId}`,
-        edgeKind: 'host_service_assoc',
-        source: hostNodeId,
-        target: overflowNodeId,
-        properties: { collapsed: true },
-      });
-    }
   }
 
+  const folded = foldServiceInstances(displayNodes, displayEdges);
   return {
-    nodes: displayNodes,
-    edges: displayEdges,
+    nodes: folded.nodes,
+    edges: folded.edges,
     metadata: source.metadata,
   };
+}
+
+/**
+ * 把服务实例折进服务的 `properties.instances`，画布上服务与实例合成一张上下两段的大卡。
+ *
+ * 实例节点不单独上画布；原来经实例连向其它节点的边（容器 → 实例、进程 → 实例）
+ * 改指向所属服务，版式的可达性判定与连接关系不变。实例的端点信息同时挂到容器上
+ * （`instanceLabels`）和实例归属主机上（`hostName`），详情面板仍能按原来的口径展示。
+ */
+function foldServiceInstances(
+  nodes: HostProcessTopologyNode[],
+  edges: HostProcessTopologyEdge[],
+): { nodes: HostProcessTopologyNode[]; edges: HostProcessTopologyEdge[] } {
+  const nodesById = new Map(nodes.map((node) => [node.id, node]));
+  const serviceIds = new Set(
+    nodes
+      .filter((node) => node.objectKind === 'ServiceEntity' && node.properties.collapsed !== true)
+      .map((node) => node.id),
+  );
+  if (serviceIds.size === 0) return { nodes, edges };
+
+  const instanceToService = new Map<string, string>();
+  for (const edge of edges) {
+    if (edge.edgeKind !== 'service_instance_assoc') continue;
+    if (!serviceIds.has(edge.target) || !nodesById.has(edge.source)) continue;
+    instanceToService.set(edge.source, edge.target);
+  }
+  if (instanceToService.size === 0) return { nodes, edges };
+
+  const host = nodes.find((node) => node.objectKind === 'HostInventory');
+  const hostLabel = host?.label ?? '';
+
+  const instancesByService = new Map<string, FoldedServiceInstance[]>();
+  const labelsByContainer = new Map<string, string[]>();
+  for (const edge of edges) {
+    if (edge.edgeKind !== 'container_service_assoc') continue;
+    if (!instanceToService.has(edge.target)) continue;
+    const label = nodesById.get(edge.target)?.label;
+    if (!label) continue;
+    const labels = labelsByContainer.get(edge.source) ?? [];
+    if (!labels.includes(label)) labels.push(label);
+    labelsByContainer.set(edge.source, labels);
+  }
+  for (const [instanceId, serviceId] of instanceToService) {
+    const instance = nodesById.get(instanceId);
+    if (!instance) continue;
+    const properties = { ...instance.properties };
+    if (properties.hostName == null && hostLabel) properties.hostName = hostLabel;
+    const bucket = instancesByService.get(serviceId) ?? [];
+    bucket.push({ id: instance.id, label: instance.label, properties });
+    instancesByService.set(serviceId, bucket);
+  }
+
+  const folded = nodes.flatMap((node) => {
+    if (instanceToService.has(node.id)) return [];
+    const instances = instancesByService.get(node.id);
+    if (instances) {
+      return [{ ...node, properties: { ...node.properties, instances } }];
+    }
+    const labels = labelsByContainer.get(node.id);
+    if (labels) {
+      return [{ ...node, properties: { ...node.properties, instanceLabels: labels } }];
+    }
+    return [node];
+  });
+
+  const seen = new Set<string>();
+  const keptEdges: HostProcessTopologyEdge[] = [];
+  for (const edge of edges) {
+    const sourceFolded = instanceToService.has(edge.source);
+    const targetService = instanceToService.get(edge.target);
+    if (sourceFolded) continue;
+    const next = targetService ? { ...edge, target: targetService } : edge;
+    const key = `${next.edgeKind}:${next.source}:${next.target}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    keptEdges.push(next);
+  }
+
+  return { nodes: folded, edges: keptEdges };
 }
 
 /**

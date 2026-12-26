@@ -128,9 +128,15 @@ function buildCyStyle(theme: Theme) {
       style: {
         // 节点的可见外形交给 HTML 卡片；cytoscape 只负责布局、连线和命中区。
         width: (element: cytoscape.NodeSingular) =>
-          nodeDims(element.data('objectKind') as NodeKind).width,
+          nodeDims(
+            element.data('objectKind') as NodeKind,
+            element.data('properties') as Record<string, unknown> | undefined,
+          ).width,
         height: (element: cytoscape.NodeSingular) =>
-          nodeDims(element.data('objectKind') as NodeKind).height,
+          nodeDims(
+            element.data('objectKind') as NodeKind,
+            element.data('properties') as Record<string, unknown> | undefined,
+          ).height,
         shape: 'round-rectangle',
         'background-opacity': 0,
         'border-width': 0,
@@ -400,7 +406,10 @@ export default function TopologyCanvas({
       const node = cy.getElementById(id);
       if (node.length === 0) continue;
       const point = node.renderedPosition();
-      const dims = nodeDims(node.data('objectKind') as NodeKind);
+      const dims = nodeDims(
+        node.data('objectKind') as NodeKind,
+        node.data('properties') as Record<string, unknown> | undefined,
+      );
       element.style.transform = `translate3d(${point.x - (dims.width * factor) / 2}px, ${
         point.y - (dims.height * factor) / 2
       }px, 0) scale(${factor})`;
@@ -462,13 +471,14 @@ export default function TopologyCanvas({
     }
     if (![minX, maxX, minY, maxY].every(Number.isFinite)) return;
 
-    cy.pan({ x: CANVAS_PAD - minX, y: CANVAS_TOP_PAD - minY });
-
     const hostWidth = root.parentElement?.clientWidth ?? 0;
     const contentWidth = Math.ceil(maxX - minX + CANVAS_PAD * 2);
     const contentHeight = Math.ceil(maxY - minY + CANVAS_TOP_PAD + CANVAS_PAD);
     const width = Math.max(hostWidth, contentWidth);
     const height = Math.max(CANVAS_MIN_HEIGHT, contentHeight);
+    // 内容比宿主窄时水平居中：否则整组卡片永远贴左，右边空出一竖条。
+    const offsetX = width > contentWidth ? (width - contentWidth) / 2 : 0;
+    cy.pan({ x: CANVAS_PAD + offsetX - minX, y: CANVAS_TOP_PAD - minY });
     setCanvasSize((prev) =>
       prev && prev.width === width && prev.height === height ? prev : { width, height },
     );
@@ -770,7 +780,7 @@ export default function TopologyCanvas({
       {/* HTML 卡片层：不拦截空白处的指针事件，点击空白仍然交给 cytoscape。 */}
       <div className="pointer-events-none absolute inset-0 select-none">
         {visibleGraph?.nodes.map((node) => {
-          const dims = nodeDims(node.objectKind);
+          const dims = nodeDims(node.objectKind, node.properties);
           return (
             <div
               key={node.id}

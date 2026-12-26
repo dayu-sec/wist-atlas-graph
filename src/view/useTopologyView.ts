@@ -9,7 +9,6 @@ import {
   PROCESS_GROUP_PREFIX,
   PROCESS_GROUP_OVERFLOW_PREFIX,
   PROCESS_SUMMARY_PREFIX,
-  SERVICE_OVERFLOW_PREFIX,
 } from '../display/build-display-graph';
 import { buildSearchIndex, countMatches } from '../utils/search';
 import { buildTelemetry } from '../utils/telemetry';
@@ -222,7 +221,6 @@ export function useTopologyView(options: TopologyViewOptions): TopologyViewState
   const [hosts, setHosts] = useState<HostSummaryDto[]>([]);
   const [expandedHosts, setExpandedHosts] = useState<Set<string>>(new Set());
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
-  const [expandedServices, setExpandedServices] = useState<Set<string>>(new Set());
   const [overviewGroupsByHost, setOverviewGroupsByHost] = useState<
     Record<string, HostProcessGroupDto[]>
   >({});
@@ -274,7 +272,6 @@ export function useTopologyView(options: TopologyViewOptions): TopologyViewState
     const done = (res: Awaited<ReturnType<AtlasClient['fetchHostProcessTopology']>>) => {
       if (res.status === 'ok') {
         resetExpansion();
-        setExpandedServices(new Set());
         // 当前这一层的名字（主机名 / 网段 CIDR / 服务名）只有图里有，拉回来再补进路径。
         // 不把 path 放进依赖，否则补标签会再触发一轮拉图。
         setPath((current) => {
@@ -415,7 +412,7 @@ export function useTopologyView(options: TopologyViewOptions): TopologyViewState
         state.graph,
         expandedHosts,
         expandedGroups,
-        expandedServices,
+        new Set<string>(),
         overviewGroupsByHost,
         truncatedGroupsByHost,
         loadedGroupsByHost,
@@ -425,7 +422,6 @@ export function useTopologyView(options: TopologyViewOptions): TopologyViewState
       state.graph,
       expandedHosts,
       expandedGroups,
-      expandedServices,
       overviewGroupsByHost,
       truncatedGroupsByHost,
       loadedGroupsByHost,
@@ -571,18 +567,6 @@ export function useTopologyView(options: TopologyViewOptions): TopologyViewState
       }
       if (nodeId && nodeId.startsWith(PROCESS_SUMMARY_PREFIX)) {
         dispatch({ type: 'SELECT_NODE', nodeId });
-        return;
-      }
-      if (nodeId && nodeId.startsWith(SERVICE_OVERFLOW_PREFIX)) {
-        // 服务数据已全量在内存里，展开/收起都是本地行为。
-        const hostNodeId = nodeId.slice(SERVICE_OVERFLOW_PREFIX.length);
-        setExpandedServices((current) => {
-          const next = new Set(current);
-          if (next.has(hostNodeId)) next.delete(hostNodeId);
-          else next.add(hostNodeId);
-          return next;
-        });
-        dispatch({ type: 'SELECT_NODE', nodeId: null });
         return;
       }
       if (nodeId && nodeId.startsWith(PROCESS_GROUP_OVERFLOW_PREFIX)) {

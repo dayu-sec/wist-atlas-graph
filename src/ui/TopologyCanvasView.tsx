@@ -168,22 +168,6 @@ export default function TopologyCanvasView({ view, theme, className = '' }: Prop
 
           <div className="flex items-center gap-2">
             {drilled ? <BackBar path={view.path} onGoTo={view.goTo} /> : null}
-            {view.hostId ? (
-              <button
-                type="button"
-                onClick={() => view.openHostServices(view.hostId)}
-                aria-pressed={view.isHostServices}
-                data-active={view.isHostServices}
-                title={
-                  view.isHostServices
-                    ? '当前是服务简化图，点击返回主机拓扑'
-                    : '只看这台主机上的服务（主机 → 服务）'
-                }
-                className="floating-bar pointer-events-auto flex h-9 items-center rounded-[10px] px-2.5 text-[11px] font-medium text-ink-soft transition-colors hover:text-ink"
-              >
-                服务
-              </button>
-            ) : null}
           </div>
           {view.focusedNode && (
             <FocusBar

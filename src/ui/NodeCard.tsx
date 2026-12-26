@@ -1,9 +1,14 @@
 import type { HostProcessTopologyNode, HostTopologyDto } from '../index';
 import {
+  foldedServiceInstances,
   formatAddressFamily,
   kindLabel,
+  NODE_DIMS,
   numericProperty,
   parseTopPrograms,
+  SERVICE_CARD_INSTANCE_LIMIT,
+  SERVICE_CARD_INSTANCE_PAD,
+  SERVICE_CARD_INSTANCE_ROW_HEIGHT,
   shortCidr,
 } from '../index';
 import { KindGlyph, TerminalGlyph } from './icons';
@@ -625,6 +630,7 @@ function ServiceCard({ node, status }: { node: HostProcessTopologyNode; status: 
     ? node.properties.primaryReasons.filter((item): item is string => typeof item === 'string')
     : [];
   const name = String(node.properties.name ?? node.properties.serviceName ?? node.label);
+  const instances = foldedServiceInstances(node.properties);
   const endpoints = endpointLabels(node.properties);
   const serviceType = typeof node.properties.serviceType === 'string' ? node.properties.serviceType : '';
   const serviceDetailTitle = [
@@ -686,8 +692,15 @@ function ServiceCard({ node, status }: { node: HostProcessTopologyNode; status: 
           .join('：')
       : undefined;
 
-  return (
-    <div className="flex h-full items-center gap-2.5 px-3.5">
+  const top = (
+    <div
+      className={
+        instances.length > 0
+          ? 'flex shrink-0 items-center gap-2.5 px-3.5'
+          : 'flex h-full items-center gap-2.5 px-3.5'
+      }
+      style={instances.length > 0 ? { height: NODE_DIMS.ServiceEntity.height } : undefined}
+    >
       <span
         className="flex size-[30px] shrink-0 items-center justify-center rounded-[9px]"
         style={{ backgroundColor: 'var(--node-service-fill)', color: 'var(--node-service-stroke)' }}
@@ -722,6 +735,52 @@ function ServiceCard({ node, status }: { node: HostProcessTopologyNode; status: 
         >
           {subtitle}
         </div>
+      </div>
+    </div>
+  );
+
+  if (instances.length === 0) return top;
+
+  // 下半段：每个实例一行，列出它的监听端点（与原实例卡同一份 label）。
+  const visibleInstances = instances.slice(0, SERVICE_CARD_INSTANCE_LIMIT);
+  const hiddenInstances = instances.length - visibleInstances.length;
+  return (
+    <div className="flex h-full flex-col">
+      {top}
+      <div
+        className="flex min-h-0 flex-1 flex-col justify-center overflow-hidden border-t border-line-soft px-3.5"
+        style={{
+          paddingTop: SERVICE_CARD_INSTANCE_PAD / 2,
+          paddingBottom: SERVICE_CARD_INSTANCE_PAD / 2,
+        }}
+      >
+        {visibleInstances.map((instance) => (
+          <div
+            key={instance.id}
+            className="flex min-w-0 items-center gap-1.5"
+            style={{ height: SERVICE_CARD_INSTANCE_ROW_HEIGHT }}
+          >
+            <span
+              className="size-1.5 shrink-0 rounded-full"
+              style={{ backgroundColor: 'var(--node-instance-stroke)' }}
+              aria-hidden
+            />
+            <span
+              className="min-w-0 flex-1 truncate font-mono text-[9px] leading-3 text-ink-mute"
+              title={instance.label}
+            >
+              {instance.label}
+            </span>
+          </div>
+        ))}
+        {hiddenInstances > 0 ? (
+          <div
+            className="flex items-center text-[9px] leading-3 text-ink-faint"
+            style={{ height: SERVICE_CARD_INSTANCE_ROW_HEIGHT }}
+          >
+            + {hiddenInstances} 个实例
+          </div>
+        ) : null}
       </div>
     </div>
   );
