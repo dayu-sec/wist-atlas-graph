@@ -1,5 +1,5 @@
 /**
- * 暴露面扩展事实（`wist.extfact.exposure/v1`）的展示口径。
+ * 暴露面扩展事实（`wist.extfact.exposure`）的展示口径。
  *
  * 只做「声明值 → 中文标签 / 颜色」的映射：威胁等级是网关声明的映射，不是实测危险判定。
  * 详情面板与画布主机卡共用这一套，避免两边口径漂移。
@@ -42,6 +42,18 @@ export const EXPOSURE_ATTRIBUTION_LABELS: Record<string, string> = {
   verified_path: '已验证路径',
   reachable_but_unauthenticated: '未认证可达',
   egress_only: '当前仅见出口',
+};
+
+/** 与灯塔所在网络的方向结论 token → 中文标签。 */
+export const EXPOSURE_DIRECTION_LABELS: Record<string, string> = {
+  bidirectional: '可出可入',
+  outbound_only: '可出不可入',
+  outbound_partial_inbound: '可出，入向部分可达',
+  outbound_inbound_unconfirmed: '可出，入向未确认',
+  outbound_inbound_unmeasured: '可出，入向未测',
+  outbound_blocked: '不可出，入向未测',
+  outbound_tls_failed: '出向网络可达但 TLS 失败，入向未测',
+  unknown: '方向未确认',
 };
 
 /** 画布上「暴露面信息卡」的列表行数限制（超出给出「另有 N 条」）。 */

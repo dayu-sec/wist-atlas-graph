@@ -4,6 +4,15 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.10.0] - 2026-12-28
+
+### Added
+
+- 主机暴露面展示灯塔侧网段与方向结论：`HostExposureFact` 增加 `vantage_network`、`direction`
+  与逐灯塔 `reachability_directions[]`（含认领失败 `failure_class`）；新增
+  `EXPOSURE_DIRECTION_LABELS`，信息卡与详情面板展示「可出不可入 / 可出可入 …」方向标签，
+  悬停提示补充方向、灯塔侧网段与观测源 IP。
+
 ## [0.9.0] - 2026-12-26
 
 ### Added

@@ -152,9 +152,27 @@ export type ExposureReachabilityFact = {
   egress_attribution?: string | null;
   binding_outcome?: string | null;
   binding_port?: number | null;
+  /** 灯塔侧所在网段（如 `10.168.0.0/24`）；旧版/未上报时缺失。 */
+  vantage_network?: string | null;
+  /** 与灯塔所在网络的方向结论 token（`outbound_only` 等）。 */
+  direction?: string | null;
 };
 
-/** 最近一次暴露面调查的扩展事实（`wist.extfact.exposure/v1` 入库后的最新快照）。 */
+/** 逐灯塔的方向结论（含认领失败 / 无目标的灯塔）。 */
+export type ExposureReachabilityDirectionFact = {
+  vantage_id: string;
+  vantage_kind?: string | null;
+  lighthouse_id?: string | null;
+  vantage_network?: string | null;
+  direction: string;
+  observed_source_ip?: string | null;
+  binding_outcome?: string | null;
+  binding_port?: number | null;
+  /** 认领失败分类（`timeout` / `tls` / `connect` 等）。 */
+  failure_class?: string | null;
+};
+
+/** 最近一次暴露面调查的扩展事实（`wist.extfact.exposure` 入库后的最新快照）。 */
 export type HostExposureFact = {
   host_id: string;
   tenant_id: string;
@@ -164,6 +182,8 @@ export type HostExposureFact = {
   threat_level: string;
   listeners: ExposureListenerFact[];
   reachability: ExposureReachabilityFact[];
+  /** 逐灯塔方向结论（v2 起；旧事实省略）。 */
+  reachability_directions?: ExposureReachabilityDirectionFact[];
   observed_at: string;
   command_id: string;
   topic: string;

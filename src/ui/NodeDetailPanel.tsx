@@ -13,6 +13,7 @@ import { basename, formatCount, formatRelative, truncate } from '../index';
 import { formatMbps, type NodeTelemetry } from '../index';
 import {
   EXPOSURE_ATTRIBUTION_LABELS,
+  EXPOSURE_DIRECTION_LABELS,
   EXPOSURE_LEVEL_LABELS,
   EXPOSURE_OUTCOME_META,
   EXPOSURE_SCOPE_LABELS,
@@ -1057,6 +1058,9 @@ function ExposureDetail({
     (left, right) => Number(right.outcome === 'reachable') - Number(left.outcome === 'reachable'),
   );
   const reachableCount = reachability.filter((row) => row.outcome === 'reachable').length;
+  const directionByVantage = new Map(
+    (exposure.reachability_directions ?? []).map((row) => [row.vantage_id, row]),
+  );
 
   const header = (
     <div className="flex flex-wrap items-center gap-1.5">
@@ -1120,6 +1124,9 @@ function ExposureDetail({
             label: row.outcome,
             tone: 'text-ink-mute',
           };
+          const direction =
+            directionByVantage.get(row.vantage_id) ??
+            (row.direction ? { direction: row.direction } : undefined);
           const note = row.egress_attribution
             ? (EXPOSURE_ATTRIBUTION_LABELS[row.egress_attribution] ?? row.egress_attribution)
             : row.binding_outcome
@@ -1127,11 +1134,24 @@ function ExposureDetail({
                 ? '已验证路径'
                 : `绑定 ${row.binding_outcome}`
               : null;
+          const directionLabel = direction
+            ? (EXPOSURE_DIRECTION_LABELS[direction.direction] ?? direction.direction)
+            : null;
+          const directionNetwork =
+            direction && 'vantage_network' in direction ? direction.vantage_network : null;
           return (
             <li
               key={`${row.vantage_id}:${row.proto}:${row.family}:${row.port}:${index}`}
               className="flex items-baseline justify-between gap-2 text-[10px]"
-              title={row.observed_source_ip ? `灯塔观测源 IP ${row.observed_source_ip}` : undefined}
+              title={
+                [
+                  directionLabel ? `方向：${directionLabel}` : null,
+                  directionNetwork ? `灯塔侧网段 ${directionNetwork}` : null,
+                  row.observed_source_ip ? `灯塔观测源 IP ${row.observed_source_ip}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || undefined
+              }
             >
               <span className="truncate text-ink-soft">
                 <span className="text-ink-faint">{row.vantage_id} · </span>
