@@ -12,15 +12,13 @@ import { formatAddressFamily, foldedServiceInstances, parseTopPrograms } from '.
 import { basename, formatCount, formatRelative, truncate } from '../index';
 import { formatMbps, type NodeTelemetry } from '../index';
 import {
-  EXPOSURE_ATTRIBUTION_LABELS,
-  EXPOSURE_DIRECTION_LABELS,
   EXPOSURE_LEVEL_LABELS,
-  EXPOSURE_OUTCOME_META,
   EXPOSURE_SCOPE_LABELS,
   EXPOSURE_SCOPE_ORDER,
   EXPOSURE_THREAT_META,
 } from '../index';
 import type { NodeStatus } from '../index';
+import ExposureNetworkTable from './ExposureNetworkTable';
 import { ArrowRightIcon, CenterIcon, ChevronRight, CloseIcon, FocusIcon, KindGlyph } from './icons';
 import Sparkline from './Sparkline';
 import { StatusPill } from './StatusDot';
@@ -29,7 +27,6 @@ import { StatusPill } from './StatusDot';
 const CONTAINER_PROCESS_LIMIT = 8;
 /** 主机详情里暴露面监听的展示上限（完整集合看接口返回）。 */
 const EXPOSURE_LISTENER_LIMIT = 12;
-const EXPOSURE_REACHABILITY_LIMIT = 12;
 
 type Props = {
   node: HostProcessTopologyNode | null;
@@ -1054,13 +1051,8 @@ function ExposureDetail({
     (left, right) =>
       (EXPOSURE_SCOPE_ORDER[left.bind_scope] ?? 9) - (EXPOSURE_SCOPE_ORDER[right.bind_scope] ?? 9),
   );
-  const reachability = [...exposure.reachability].sort(
-    (left, right) => Number(right.outcome === 'reachable') - Number(left.outcome === 'reachable'),
-  );
-  const reachableCount = reachability.filter((row) => row.outcome === 'reachable').length;
-  const directionByVantage = new Map(
-    (exposure.reachability_directions ?? []).map((row) => [row.vantage_id, row]),
-  );
+  const reachableCount = exposure.reachability.filter((row) => row.outcome === 'reachable').length;
+  const externalListeners = listeners.filter((listener) => listener.bind_scope !== 'loopback').length;
 
   const header = (
     <div className="flex flex-wrap items-center gap-1.5">
@@ -1075,11 +1067,13 @@ function ExposureDetail({
           ? `L${level}${EXPOSURE_LEVEL_LABELS[level] ? ` ${EXPOSURE_LEVEL_LABELS[level]}` : ''}`
           : '未设置网络等级'}
       </span>
-      {wide ? (
-        <span className="text-[10px] text-ink-faint">
-          监听 {formatCount(listeners.length)} · 实测可达 {formatCount(reachableCount)}
-        </span>
-      ) : null}
+      <span className="text-[10px] text-ink-faint">
+        监听 {formatCount(listeners.length)}
+        {externalListeners !== listeners.length
+          ? `（对外 ${formatCount(externalListeners)}）`
+          : ''}{' '}
+        · 实测可达 {formatCount(reachableCount)}
+      </span>
       <span className="ml-auto text-[9.5px] text-ink-faint" title={exposure.observed_at}>
         调查于 {formatRelative(exposure.observed_at)}
       </span>
@@ -1116,108 +1110,23 @@ function ExposureDetail({
       <p className="text-[10px] text-ink-faint">本次调查没有采到监听记录</p>
     );
 
-  const reachabilityList =
-    reachability.length > 0 ? (
-      <ul className="space-y-1">
-        {reachability.slice(0, EXPOSURE_REACHABILITY_LIMIT).map((row, index) => {
-          const outcome = EXPOSURE_OUTCOME_META[row.outcome] ?? {
-            label: row.outcome,
-            tone: 'text-ink-mute',
-          };
-          const direction =
-            directionByVantage.get(row.vantage_id) ??
-            (row.direction ? { direction: row.direction } : undefined);
-          const note = row.egress_attribution
-            ? (EXPOSURE_ATTRIBUTION_LABELS[row.egress_attribution] ?? row.egress_attribution)
-            : row.binding_outcome
-              ? row.binding_outcome === 'verified'
-                ? '已验证路径'
-                : `绑定 ${row.binding_outcome}`
-              : null;
-          const directionLabel = direction
-            ? (EXPOSURE_DIRECTION_LABELS[direction.direction] ?? direction.direction)
-            : null;
-          const directionNetwork =
-            direction && 'vantage_network' in direction ? direction.vantage_network : null;
-          return (
-            <li
-              key={`${row.vantage_id}:${row.proto}:${row.family}:${row.port}:${index}`}
-              className="flex items-baseline justify-between gap-2 text-[10px]"
-              title={
-                [
-                  directionLabel ? `方向：${directionLabel}` : null,
-                  directionNetwork ? `灯塔侧网段 ${directionNetwork}` : null,
-                  row.observed_source_ip ? `灯塔观测源 IP ${row.observed_source_ip}` : null,
-                ]
-                  .filter(Boolean)
-                  .join(' · ') || undefined
-              }
-            >
-              <span className="truncate text-ink-soft">
-                <span className="text-ink-faint">{row.vantage_id} · </span>
-                <span className="font-mono text-[9.5px]">
-                  {row.proto}/{row.family}/{row.port}
-                </span>
-              </span>
-              <span className="shrink-0">
-                <span className={outcome.tone}>{outcome.label}</span>
-                {note ? <span className="text-ink-faint"> · {note}</span> : null}
-              </span>
-            </li>
-          );
-        })}
-        {reachability.length > EXPOSURE_REACHABILITY_LIMIT ? (
-          <li className="text-[9.5px] text-ink-faint">
-            … 另有 {formatCount(reachability.length - EXPOSURE_REACHABILITY_LIMIT)} 条实测结果
-          </li>
-        ) : null}
-      </ul>
-    ) : (
-      <p className="text-[10px] text-ink-faint">未执行灯塔回连实测（只有主机监听数据）</p>
-    );
-
-  if (wide) {
-    return (
-      <div className="space-y-2">
-        {header}
-        <div className="atlas-grid grid-cols-2 gap-3">
-          <div>
-            <div className="mb-1 text-[9.5px] font-medium uppercase tracking-[0.08em] text-ink-faint">
-              监听（{formatCount(listeners.length)}）
-            </div>
-            {listenersList}
-          </div>
-          <div className="border-l border-line-soft pl-3">
-            <div className="mb-1 text-[9.5px] font-medium uppercase tracking-[0.08em] text-ink-faint">
-              可达性（{formatCount(reachableCount)}/{formatCount(reachability.length)}）
-            </div>
-            {reachabilityList}
-          </div>
-        </div>
-        <p className="text-[9px] leading-3 text-ink-faint">
-          威胁等级是网关声明的映射，不是实测危险判定
-        </p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-2">
+  const body = (
+    <>
       {header}
-      <div className="text-[9.5px] text-ink-faint">
-        监听 {formatCount(listeners.length)} · 实测可达 {formatCount(reachableCount)}
-      </div>
-      {listenersList}
-      {reachability.length > 0 ? (
-        <div className="border-t border-line-soft pt-1.5">{reachabilityList}</div>
-      ) : (
-        reachabilityList
-      )}
+      <ExposureNetworkTable exposure={exposure} dense={!wide} />
+      <details className="group">
+        <summary className="cursor-pointer list-none text-[9.5px] text-ink-faint transition-colors hover:text-ink-soft">
+          本机监听（{formatCount(listeners.length)}）· 对外 {formatCount(externalListeners)}
+        </summary>
+        <div className="mt-1">{listenersList}</div>
+      </details>
       <p className="text-[9px] leading-3 text-ink-faint">
         威胁等级是网关声明的映射，不是实测危险判定
       </p>
-    </div>
+    </>
   );
+
+  return <div className="space-y-2">{body}</div>;
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {

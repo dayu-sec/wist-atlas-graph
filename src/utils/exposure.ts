@@ -4,7 +4,11 @@
  * 只做「声明值 → 中文标签 / 颜色」的映射：威胁等级是网关声明的映射，不是实测危险判定。
  * 详情面板与画布主机卡共用这一套，避免两边口径漂移。
  */
-import type { HostExposureFact } from '../types/domain';
+import type {
+  ExposureReachabilityDirectionFact,
+  ExposureReachabilityFact,
+  HostExposureFact,
+} from '../types/domain';
 
 export const EXPOSURE_THREAT_META: Record<string, { label: string; badge: string }> = {
   high: { label: '高', badge: 'border-danger-line bg-danger-soft text-danger-strong' },
@@ -44,6 +48,17 @@ export const EXPOSURE_ATTRIBUTION_LABELS: Record<string, string> = {
   egress_only: '当前仅见出口',
 };
 
+export const EXPOSURE_FAILURE_LABELS: Record<string, string> = {
+  config: '配置错误',
+  dns: '域名解析失败',
+  connect: '连接失败',
+  timeout: '超时',
+  tls: 'TLS 失败',
+  http_rejected: 'HTTP 被拒',
+  response: '响应异常',
+  other: '其他',
+};
+
 /** 与灯塔所在网络的方向结论 token → 中文标签。 */
 export const EXPOSURE_DIRECTION_LABELS: Record<string, string> = {
   bidirectional: '可出可入',
@@ -56,19 +71,245 @@ export const EXPOSURE_DIRECTION_LABELS: Record<string, string> = {
   unknown: '方向未确认',
 };
 
-/** 画布上「暴露面信息卡」的列表行数限制（超出给出「另有 N 条」）。 */
+/** 方向结论文本的颜色（只区分「入向有证据 / 未确认 / 未测得」，不判定安全）。 */
+export const EXPOSURE_DIRECTION_TONES: Record<string, string> = {
+  bidirectional: 'text-danger-strong',
+  outbound_partial_inbound: 'text-warn-strong',
+  outbound_inbound_unconfirmed: 'text-warn-strong',
+  outbound_only: 'text-ink-soft',
+  outbound_inbound_unmeasured: 'text-ink-mute',
+  outbound_blocked: 'text-ink-mute',
+  outbound_tls_failed: 'text-warn-strong',
+  unknown: 'text-ink-faint',
+};
+
+/** 画布上「暴露面信息卡」的网络行数限制（超出给出「另有 N 个网络」）。 */
+export const EXPOSURE_PANEL_NETWORK_LIMIT = 6;
+
+/** 兼容旧消费方的导出；列表已改为按网络分组展示。 */
 export const EXPOSURE_PANEL_LISTENER_LIMIT = 6;
+/** 兼容旧消费方的导出；详情面板已不限逐条实测行数。 */
 export const EXPOSURE_PANEL_REACH_LIMIT = 4;
 
-/** 暴露面信息卡高度：按两侧列表的最大行数算，保证布局里预留的盒子刚好装下。 */
+export type ExposureNetworkRow = {
+  /** 分组键：`net:<cidr>` / `internet` / `unknown`。 */
+  key: string;
+  /** 展示名：灯塔侧网段，互联网映射为「互联网」，缺网段为「未标注网络」。 */
+  network: string;
+  kind: 'internal' | 'internet' | 'unknown';
+  /** 本网络下的灯塔/vantage 标识（去重，保持首次出现顺序）。 */
+  vantages: string[];
+  directions: string[];
+  directionLabels: string[];
+  failureClasses: string[];
+  probes: ExposureReachabilityFact[];
+  reachable: ExposureReachabilityFact[];
+  otherProbes: ExposureReachabilityFact[];
+  sourceIps: string[];
+  attributions: string[];
+};
+
+type VantageAccumulator = {
+  vantageId: string;
+  kind?: string | null;
+  network?: string | null;
+  directions: string[];
+  failureClasses: string[];
+  probes: ExposureReachabilityFact[];
+  sourceIps: string[];
+  attributions: string[];
+};
+
+function pushUnique<T>(list: T[], value: T | null | undefined): void {
+  if (value === null || value === undefined) return;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed || (list as unknown[]).includes(trimmed)) return;
+    list.push(trimmed as T);
+    return;
+  }
+  if (!list.includes(value)) list.push(value);
+}
+
+function probePortKey(row: ExposureReachabilityFact): string {
+  return `${row.proto}/${row.family}`;
+}
+
+function formatProbePorts(rows: ExposureReachabilityFact[]): string {
+  const groups = new Map<string, number[]>();
+  for (const row of rows) {
+    const key = probePortKey(row);
+    const ports = groups.get(key) ?? [];
+    if (!ports.includes(row.port)) ports.push(row.port);
+    groups.set(key, ports);
+  }
+  return [...groups]
+    .map(([prefix, ports]) => `${prefix} ${[...ports].sort((a, b) => a - b).join(',')}`)
+    .join('；');
+}
+
+function failureLabel(token: string): string {
+  const label = EXPOSURE_FAILURE_LABELS[token];
+  return label ? `${label}（${token}）` : token;
+}
+
+/**
+ * 暴露面事实按「面向的网络」分组：一个灯塔侧网段 / 互联网一行。
+ *
+ * 方向结论来自 `reachability_directions[]`；没有方向行时回退到 `reachability[]` 每行的
+ * `direction`。同一网络下有多个 vantage 时合并成一行，证据保留全部实测记录。
+ */
+export function groupExposureNetworks(exposure: HostExposureFact): ExposureNetworkRow[] {
+  const vantages = new Map<string, VantageAccumulator>();
+  const ensure = (vantageId: string): VantageAccumulator | null => {
+    const id = vantageId.trim();
+    if (!id) return null;
+    let acc = vantages.get(id);
+    if (!acc) {
+      acc = {
+        vantageId: id,
+        kind: null,
+        network: null,
+        directions: [],
+        failureClasses: [],
+        probes: [],
+        sourceIps: [],
+        attributions: [],
+      };
+      vantages.set(id, acc);
+    }
+    return acc;
+  };
+
+  const addDirection = (row: ExposureReachabilityDirectionFact): void => {
+    const acc = ensure(row.vantage_id);
+    if (!acc) return;
+    if (row.vantage_kind) acc.kind = row.vantage_kind;
+    if (row.vantage_network?.trim()) acc.network = row.vantage_network.trim();
+    pushUnique(acc.directions, row.direction);
+    pushUnique(acc.failureClasses, row.failure_class);
+    pushUnique(acc.sourceIps, row.observed_source_ip);
+  };
+
+  for (const row of exposure.reachability_directions ?? []) addDirection(row);
+
+  for (const row of exposure.reachability) {
+    const acc = ensure(row.vantage_id);
+    if (!acc) continue;
+    if (row.vantage_kind) acc.kind = row.vantage_kind;
+    if (row.vantage_network?.trim()) acc.network = row.vantage_network.trim();
+    pushUnique(acc.directions, row.direction);
+    pushUnique(acc.sourceIps, row.observed_source_ip);
+    pushUnique(acc.attributions, row.egress_attribution);
+    acc.probes.push(row);
+  }
+
+  const groups = new Map<string, ExposureNetworkRow>();
+  for (const acc of vantages.values()) {
+    const networkRaw = acc.network?.trim() ?? '';
+    const isInternet = (acc.kind ?? '').toLowerCase() === 'internet';
+    const key = networkRaw ? `net:${networkRaw}` : isInternet ? 'internet' : 'unknown';
+    const network = networkRaw || (isInternet ? '互联网' : '未标注网络');
+    const kind: ExposureNetworkRow['kind'] = networkRaw ? 'internal' : isInternet ? 'internet' : 'unknown';
+
+    let row = groups.get(key);
+    if (!row) {
+      row = {
+        key,
+        network,
+        kind,
+        vantages: [],
+        directions: [],
+        directionLabels: [],
+        failureClasses: [],
+        probes: [],
+        reachable: [],
+        otherProbes: [],
+        sourceIps: [],
+        attributions: [],
+      };
+      groups.set(key, row);
+    }
+    pushUnique(row.vantages, acc.vantageId);
+    for (const direction of acc.directions) {
+      if (!row.directions.includes(direction)) {
+        row.directions.push(direction);
+        const label = EXPOSURE_DIRECTION_LABELS[direction] ?? direction;
+        if (!row.directionLabels.includes(label)) row.directionLabels.push(label);
+      }
+    }
+    for (const failure of acc.failureClasses) pushUnique(row.failureClasses, failure);
+    for (const source of acc.sourceIps) pushUnique(row.sourceIps, source);
+    for (const attribution of acc.attributions) pushUnique(row.attributions, attribution);
+    row.probes.push(...acc.probes);
+  }
+
+  const rows = [...groups.values()];
+  for (const row of rows) {
+    row.probes.sort((left, right) => {
+      const leftReachable = left.outcome === 'reachable' ? 0 : 1;
+      const rightReachable = right.outcome === 'reachable' ? 0 : 1;
+      if (leftReachable !== rightReachable) return leftReachable - rightReachable;
+      if (left.port !== right.port) return left.port - right.port;
+      return left.proto.localeCompare(right.proto);
+    });
+    row.reachable = row.probes.filter((probe) => probe.outcome === 'reachable');
+    row.otherProbes = row.probes.filter((probe) => probe.outcome !== 'reachable');
+  }
+  return rows;
+}
+
+/**
+ * 一行的「证据」摘要：逐端口实测 + 来源 IP / 出口归因；没有逐端口结果时说明认领失败。
+ *
+ * 只陈述证据，不写「安全 / 未暴露」这类否定结论。
+ */
+export function exposureNetworkEvidence(row: ExposureNetworkRow): string {
+  const parts: string[] = [];
+  if (row.reachable.length > 0) {
+    parts.push(`可达 ${formatProbePorts(row.reachable)}`);
+  }
+  const outcomeOrder = ['refused', 'timeout', 'unreachable', 'unknown'];
+  for (const outcome of outcomeOrder) {
+    const rows = row.otherProbes.filter((probe) => probe.outcome === outcome);
+    if (rows.length === 0) continue;
+    const label = EXPOSURE_OUTCOME_META[outcome]?.label ?? outcome;
+    parts.push(`${label} ${formatProbePorts(rows)}`);
+  }
+  for (const outcome of row.otherProbes) {
+    if (outcomeOrder.includes(outcome.outcome)) continue;
+    const rows = row.otherProbes.filter((probe) => probe.outcome === outcome.outcome);
+    parts.push(`${outcome.outcome} ${formatProbePorts(rows)}`);
+  }
+
+  if (row.probes.length === 0) {
+    if (row.failureClasses.length > 0) {
+      parts.push(`灯塔认领失败：${row.failureClasses.map(failureLabel).join(' / ')}`);
+    } else if (row.directions.length > 0) {
+      parts.push('无逐端口实测');
+    }
+  }
+
+  if (row.attributions.length > 0 && row.probes.length > 0) {
+    parts.push(
+      row.attributions
+        .map((token) => EXPOSURE_ATTRIBUTION_LABELS[token] ?? token)
+        .join(' / '),
+    );
+  }
+  if (row.sourceIps.length > 0) {
+    parts.push(`源 ${row.sourceIps.join(', ')}`);
+  }
+  if (parts.length === 0) return row.probes.length > 0 ? '无逐端口实测' : '无实测证据';
+  return `${row.vantages.join(' / ')} · ${parts.join(' · ')}`;
+}
+
+/** 暴露面信息卡高度：按「网络」行数算，保证布局里预留的盒子刚好装下。 */
 export function exposurePanelHeight(exposure: HostExposureFact): number {
-  const listenerRows =
-    Math.min(exposure.listeners.length, EXPOSURE_PANEL_LISTENER_LIMIT) +
-    (exposure.listeners.length > EXPOSURE_PANEL_LISTENER_LIMIT ? 1 : 0);
-  const reachRows =
-    Math.min(exposure.reachability.length, EXPOSURE_PANEL_REACH_LIMIT) +
-    (exposure.reachability.length > EXPOSURE_PANEL_REACH_LIMIT ? 1 : 0);
-  const rows = Math.max(listenerRows, reachRows, 1);
-  // 112 是多行表头 / 底部说明的固定开销，余量留给窄容器时表头换行。
-  return 112 + rows * 14;
+  const networks = groupExposureNetworks(exposure);
+  const rows =
+    Math.min(networks.length, EXPOSURE_PANEL_NETWORK_LIMIT) +
+    (networks.length > EXPOSURE_PANEL_NETWORK_LIMIT ? 1 : 0);
+  // 96 是标题行 / 表头 / 底部说明的固定开销；每行留 26px 给网络与证据两行文字。
+  return 96 + Math.max(rows, 1) * 26;
 }

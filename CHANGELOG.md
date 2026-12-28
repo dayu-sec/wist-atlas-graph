@@ -4,6 +4,23 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.11.0] - 2026-12-28
+
+### Added
+
+- **暴露面按网络展示「网络 / 结论 / 证据」**：`groupExposureNetworks()` 按灯塔侧网段
+  （`vantage_network`；互联网灯塔映射为「互联网」，缺网段回落到「未标注网络」）分组，
+  `exposureNetworkEvidence()` 汇总逐端口实测、来源 IP、出口归因与认领失败分类；新增
+  `ExposureNetworkTable` 供 `HostExposurePanel` 与 `NodeDetailPanel` 共用。
+- 新增 `EXPOSURE_FAILURE_LABELS`、`EXPOSURE_DIRECTION_TONES`，完整逐端口明细放在
+  证据列的悬停提示里。
+
+### Changed
+
+- 主机暴露面信息卡与详情面板不再分「监听 / 可达性」两列：列表按网络显示
+  「网络 / 结论 / 证据」；原始监听清单收进详情面板可折叠的「本机监听」。
+- `exposurePanelHeight()` 改为按网络行数（封顶 `EXPOSURE_PANEL_NETWORK_LIMIT`）预留高度。
+
 ## [0.10.0] - 2026-12-28
 
 ### Added
