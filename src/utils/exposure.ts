@@ -310,6 +310,6 @@ export function exposurePanelHeight(exposure: HostExposureFact): number {
   const rows =
     Math.min(networks.length, EXPOSURE_PANEL_NETWORK_LIMIT) +
     (networks.length > EXPOSURE_PANEL_NETWORK_LIMIT ? 1 : 0);
-  // 96 是标题行 / 表头 / 底部说明的固定开销；每行留 26px 给网络与证据两行文字。
-  return 96 + Math.max(rows, 1) * 26;
+  // 96 是标题行 / 表头 / 底部说明的固定开销；每行留 30px 给最多两行的证据文字。
+  return 96 + Math.max(rows, 1) * 30;
 }

@@ -72,8 +72,8 @@ export default function ExposureNetworkTable({ exposure, limit, dense = true }: 
   const visible = limit != null ? networks.slice(0, limit) : networks;
   const overflow = limit != null ? networks.length - visible.length : 0;
   const grid = dense
-    ? 'grid grid-cols-[0.9fr_1fr_1.8fr] items-baseline gap-2'
-    : 'grid grid-cols-[0.85fr_1fr_1.7fr] items-start gap-2';
+    ? 'grid grid-cols-[0.8fr_0.9fr_2.3fr] items-start gap-2'
+    : 'grid grid-cols-[0.8fr_0.9fr_2fr] items-start gap-2';
 
   return (
     <div className="min-w-0">
@@ -106,7 +106,7 @@ export default function ExposureNetworkTable({ exposure, limit, dense = true }: 
                 {directionText(row)}
               </span>
               <span
-                className={`text-ink-mute ${dense ? 'truncate' : 'break-words'}`}
+                className={`text-ink-mute ${dense ? 'line-clamp-2' : 'break-words'}`}
                 title={title}
               >
                 {evidence}
