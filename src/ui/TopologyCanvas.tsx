@@ -11,7 +11,7 @@ import type {
 } from '../index';
 import type { Theme } from '../index';
 import { graphToCyElements } from './graph-to-cy';
-import { buildSearchIndex } from '../index';
+import { filterGraphBySearch } from '../utils/search';
 import {
   computeFocusLayout,
   computeOverviewLayout,
@@ -261,7 +261,7 @@ export default function TopologyCanvas({
   // 接口名在 `host_network_assoc` 的边上：网段分类要用它判断「本机内部」。
   const ifaceByNodeId = useMemo(() => buildNetworkHints(graph), [graph]);
 
-  const visibleGraph = useMemo(() => {
+  const filteredGraph = useMemo(() => {
     if (!graph) return null;
     // 选中共享网段时收窄到「该网段 + 它的主机」：用户问的是「这个网里有哪些机器」。
     const scope = networkScopeIds(graph, networkFocusId);
@@ -306,6 +306,11 @@ export default function TopologyCanvas({
     ifaceByNodeId,
   ]);
 
+  const visibleGraph = useMemo(
+    () => filterGraphBySearch(filteredGraph, searchQuery),
+    [filteredGraph, searchQuery],
+  );
+
   /**
    * App 每次渲染（包括选中节点）都会重建 graph 对象。如果 effect 直接依赖它，
    * 点一下节点就会重排 + 重新 fit，画布像被「刷新」了一样跳一下。这里用结构签名去抖。
@@ -328,7 +333,7 @@ export default function TopologyCanvas({
     () => (graph?.nodes.filter((node) => node.objectKind === 'HostInventory').length ?? 0) > 1,
     [graph],
   );
-  const searchIndex = useMemo(() => buildSearchIndex(visibleGraph), [visibleGraph]);
+
 
   // 这些回调随 annotations / graph 身份变化，但 cytoscape 只应该初始化一次。
   const scheduleSyncRef = useRef<() => void>(() => {});
@@ -700,33 +705,6 @@ export default function TopologyCanvas({
     onLongPress,
   ]);
 
-  // 搜索：命中集合驱动卡片与连线同时变淡，避免「卡片亮了、线还在」。
-  const matchedIds = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-    if (!searchIndex.size || !query) return null;
-    const result = new Set<string>();
-    for (const [id, text] of searchIndex) {
-      if (text.includes(query)) result.add(id);
-    }
-    // 一条都不命中时不要把所有节点压成幽灵：保持全亮，让「无匹配」只是工具条上的提示。
-    return result.size > 0 ? result : null;
-  }, [searchIndex, searchQuery]);
-
-  useEffect(() => {
-    const cy = cyRef.current;
-    if (!cy) return;
-    cy.edges().removeClass('dimmed');
-    if (!matchedIds) return;
-    const matched = matchedIds;
-    cy.edges().forEach((edge) => {
-      if (!matched.has(edge.source().id()) || !matched.has(edge.target().id())) {
-        edge.addClass('dimmed');
-      }
-    });
-    // matchedIds 由 searchQuery + 图结构派生；只在两者变化时重刷连线即可。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchQuery, graphSignature]);
-
   /**
    * 选中 / 聚焦共用一套边状态：
    * - 无聚焦：选中节点的相邻边加色，其余保持原样；
@@ -890,10 +868,7 @@ export default function TopologyCanvas({
                 }
                 selected={selectedNodeId === node.id}
                 focused={focusNodeId === node.id}
-                dimmed={
-                  (matchedIds ? !matchedIds.has(node.id) : false) ||
-                  (focusNeighborIds ? !focusNeighborIds.has(node.id) : false)
-                }
+                dimmed={focusNeighborIds ? !focusNeighborIds.has(node.id) : false}
                 status={statusByNodeId.get(node.id) ?? { tone: 'unknown', label: '未采集' }}
                 telemetry={telemetry.nodes[node.id]}
                 hostTopology={

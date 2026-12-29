@@ -38,3 +38,25 @@ export function countMatches(index: Map<string, string>, query: string): number 
   }
   return count;
 }
+
+/**
+ * 搜索框是**过滤**而不是高亮：只保留命中节点，以及两端都命中的连线。
+ * 空查询原样返回；无命中返回空图（工具条显示「无匹配」）。
+ */
+export function filterGraphBySearch(
+  graph: HostProcessTopologyGraph | null,
+  query: string,
+): HostProcessTopologyGraph | null {
+  if (!graph) return null;
+  const needle = query.trim().toLowerCase();
+  if (!needle) return graph;
+  const index = buildSearchIndex(graph);
+  const matched = new Set<string>();
+  for (const [id, text] of index) {
+    if (text.includes(needle)) matched.add(id);
+  }
+  const nodes = graph.nodes.filter((node) => matched.has(node.id));
+  const ids = new Set(nodes.map((node) => node.id));
+  const edges = graph.edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target));
+  return { ...graph, nodes, edges };
+}

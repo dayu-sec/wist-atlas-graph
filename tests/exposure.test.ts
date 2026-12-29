@@ -4,6 +4,7 @@ import {
   EXPOSURE_PANEL_NETWORK_LIMIT,
   exposureNetworkEvidence,
   exposurePanelHeight,
+  groupExposureExternalReachability,
   groupExposureNetworks,
   type HostExposureFact,
 } from '../src/index';
@@ -290,4 +291,66 @@ test('信息卡高度按网络行数增长，并封顶到展示上限', () => {
   });
   // 上限 N 行 + 1 行「另有 N 个网络」。
   assert.equal(exposurePanelHeight(many), 96 + (EXPOSURE_PANEL_NETWORK_LIMIT + 1) * 30);
+});
+
+test('外部地址可达性按判定分组：证明 / 证伪 / 未决', () => {
+  const exposure = fact({
+    external_reachability: [
+      {
+        vantage_id: 'internet',
+        external_ip: '114.132.225.16',
+        family: 'v4',
+        kind: 'eip',
+        sharing: 'dedicated',
+        proto: 'tcp',
+        port: 80,
+        outcome: 'reachable',
+        local_port: 8080,
+        terminated_at_host: 'confirmed',
+        local_inbound: 'syn_from_1.14.157.44:28842',
+        port_source: 'scan_fresh',
+        observed_source_ip: '114.132.225.16',
+        inbound_match: 'probe_marker',
+        marker_ttl: 199,
+        marker_tos: 100,
+        marker_hops: 6,
+      },
+      {
+        vantage_id: 'internet',
+        external_ip: '114.132.225.16',
+        family: 'v4',
+        kind: 'eip',
+        proto: 'tcp',
+        port: 443,
+        outcome: 'reachable',
+        terminated_at_host: 'not_exposed',
+        local_inbound: 'not_observed',
+        port_source: 'scan_cache',
+      },
+      {
+        vantage_id: 'internet',
+        external_ip: '114.132.225.16',
+        family: 'v4',
+        kind: 'eip',
+        proto: 'tcp',
+        port: 6379,
+        outcome: 'timeout',
+        terminated_at_host: 'unconfirmed',
+        local_inbound: 'unavailable',
+        port_source: 'atlas_hint',
+      },
+    ],
+  });
+  const rows = groupExposureExternalReachability(exposure);
+  assert.deepEqual(
+    rows.map((row) => row.key),
+    ['confirmed', 'not_exposed', 'unconfirmed'],
+  );
+  assert.equal(rows[0].label, '证明（终止在本机）');
+  assert.equal(rows[1].label, '证伪（未到达本机）');
+  assert.equal(rows[2].label, '未决（无法确认）');
+  assert.match(rows[0].evidence, /探测信标/);
+  assert.match(rows[0].evidence, /跳数 6/);
+  assert.match(rows[0].title, /本机端口 8080/);
+  assert.ok(exposurePanelHeight(exposure) > exposurePanelHeight(fact()));
 });

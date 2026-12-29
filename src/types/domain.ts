@@ -172,6 +172,34 @@ export type ExposureReachabilityDirectionFact = {
   failure_class?: string | null;
 };
 
+/** 客户外部地址可达性实测（`exposureFact.external_reachability[]`，v3）。 */
+export type ExposureExternalReachabilityFact = {
+  vantage_id: string;
+  vantage_kind?: string | null;
+  lighthouse_id?: string | null;
+  external_ip: string;
+  family: string;
+  kind: string;
+  sharing?: string | null;
+  proto: string;
+  port: number;
+  outcome: string;
+  local_port?: number | null;
+  /** `confirmed` / `not_exposed` / `unconfirmed`。 */
+  terminated_at_host: string;
+  local_inbound?: string | null;
+  port_source: string;
+  scan_state?: string | null;
+  scan_expires_at?: string | null;
+  observed_source_ip?: string | null;
+  inbound_match?: string | null;
+  marker_ttl?: number | null;
+  marker_tos?: number | null;
+  marker_hops?: number | null;
+  dscp_cleared?: boolean | null;
+  inbound_ambiguous?: boolean | null;
+};
+
 /** 最近一次暴露面调查的扩展事实（`wist.extfact.exposure` 入库后的最新快照）。 */
 export type HostExposureFact = {
   host_id: string;
@@ -184,6 +212,8 @@ export type HostExposureFact = {
   reachability: ExposureReachabilityFact[];
   /** 逐灯塔方向结论（v2 起；旧事实省略）。 */
   reachability_directions?: ExposureReachabilityDirectionFact[];
+  /** 客户外部地址可达性实测（v3 起；旧事实省略）。 */
+  external_reachability?: ExposureExternalReachabilityFact[];
   observed_at: string;
   command_id: string;
   topic: string;

@@ -19,6 +19,7 @@ import {
 } from '../index';
 import type { NodeStatus } from '../index';
 import ExposureNetworkTable from './ExposureNetworkTable';
+import ExposureExternalTable from './ExposureExternalTable';
 import { ArrowRightIcon, CenterIcon, ChevronRight, CloseIcon, FocusIcon, KindGlyph } from './icons';
 import Sparkline from './Sparkline';
 import { StatusPill } from './StatusDot';
@@ -1114,6 +1115,7 @@ function ExposureDetail({
     <>
       {header}
       <ExposureNetworkTable exposure={exposure} dense={!wide} />
+      <ExposureExternalTable exposure={exposure} dense={!wide} />
       <details className="group">
         <summary className="cursor-pointer list-none text-[9.5px] text-ink-faint transition-colors hover:text-ink-soft">
           本机监听（{formatCount(listeners.length)}）· 对外 {formatCount(externalListeners)}

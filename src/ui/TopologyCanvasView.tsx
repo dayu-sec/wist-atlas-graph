@@ -138,7 +138,11 @@ export default function TopologyCanvasView({ view, theme, className = '' }: Prop
         <div className="pointer-events-none absolute left-4 top-4 z-20 flex flex-col items-start gap-2">
           <CanvasToolbar
             searchQuery={view.searchQuery}
-            onSearchChange={view.setSearch}
+            onSearchChange={(query) => {
+              view.setSearch(query);
+              // 搜索是过滤：被过滤掉的节点不该继续占着详情卡。
+              view.selectNode(null);
+            }}
             layerVisibility={view.layerVisibility}
             layers={view.layers}
             onToggleLayer={view.toggleLayer}

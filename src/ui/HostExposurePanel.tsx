@@ -7,6 +7,7 @@ import {
   formatRelative,
 } from '../index';
 import ExposureNetworkTable from './ExposureNetworkTable';
+import ExposureExternalTable from './ExposureExternalTable';
 
 type Props = {
   exposure: HostExposureFact;
@@ -63,6 +64,11 @@ export default function HostExposurePanel({ exposure }: Props) {
           limit={EXPOSURE_PANEL_NETWORK_LIMIT}
           dense
         />
+        {exposure.external_reachability?.length ? (
+          <div className="mt-2">
+            <ExposureExternalTable exposure={exposure} dense />
+          </div>
+        ) : null}
       </div>
 
       <p className="mt-1 text-[9px] leading-3 text-ink-faint">

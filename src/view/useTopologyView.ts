@@ -214,6 +214,12 @@ export function useTopologyView(options: TopologyViewOptions): TopologyViewState
   // 被依赖的是 is two primitives，不是数组（否则补上 label 也会触发重新拉图）。
   const lastKind = lastLevel?.kind ?? 'root';
   const lastId = lastLevel?.id ?? '';
+
+  // 换层（进入主机 / 网段 / 服务或返回上层）时清空搜索：
+  // 上一层的搜索词不该把新图过滤掉（例如总览搜 "att" 后进入 attack01）。
+  useEffect(() => {
+    dispatch({ type: 'SET_SEARCH', query: '' });
+  }, [lastKind, lastId]);
   const hostId =
     lastLevel?.kind === 'host' || lastLevel?.kind === 'host-services' ? lastLevel.id : '';
   // 主动换层的计数器：目标没变（例如从网段视图回总览，本来就不在主机层）时也要真的重拉一次。

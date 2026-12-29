@@ -5,6 +5,7 @@
  * 详情面板与画布主机卡共用这一套，避免两边口径漂移。
  */
 import type {
+  ExposureExternalReachabilityFact,
   ExposureReachabilityDirectionFact,
   ExposureReachabilityFact,
   HostExposureFact,
@@ -81,6 +82,23 @@ export const EXPOSURE_DIRECTION_TONES: Record<string, string> = {
   outbound_blocked: 'text-ink-mute',
   outbound_tls_failed: 'text-warn-strong',
   unknown: 'text-ink-faint',
+};
+
+/** 外部地址实测的归属判定 → 中文标签 / 颜色。 */
+export const EXPOSURE_VERDICT_META: Record<
+  string,
+  { label: string; tone: string }
+> = {
+  confirmed: { label: '证明（终止在本机）', tone: 'text-danger-strong' },
+  not_exposed: { label: '证伪（未到达本机）', tone: 'text-ok-strong' },
+  unconfirmed: { label: '未决（无法确认）', tone: 'text-warn-strong' },
+};
+
+/** 本机入站 SYN 归属依据 token → 中文标签。 */
+export const EXPOSURE_INBOUND_MATCH_LABELS: Record<string, string> = {
+  source_tuple: '源元组',
+  probe_marker: '探测信标',
+  legacy: '旧版归属',
 };
 
 /** 画布上「暴露面信息卡」的网络行数限制（超出给出「另有 N 个网络」）。 */
@@ -304,12 +322,96 @@ export function exposureNetworkEvidence(row: ExposureNetworkRow): string {
   return `${row.vantages.join(' / ')} · ${parts.join(' · ')}`;
 }
 
-/** 暴露面信息卡高度：按「网络」行数算，保证布局里预留的盒子刚好装下。 */
+/** 暴露面信息卡高度：按「网络」行数与外部地址判定行数算，保证布局里预留的盒子刚好装下。 */
 export function exposurePanelHeight(exposure: HostExposureFact): number {
   const networks = groupExposureNetworks(exposure);
   const rows =
     Math.min(networks.length, EXPOSURE_PANEL_NETWORK_LIMIT) +
     (networks.length > EXPOSURE_PANEL_NETWORK_LIMIT ? 1 : 0);
+  const externalRows = groupExposureExternalReachability(exposure).length;
   // 96 是标题行 / 表头 / 底部说明的固定开销；每行留 30px 给最多两行的证据文字。
-  return 96 + Math.max(rows, 1) * 30;
+  const externalExtra = externalRows > 0 ? 20 + externalRows * 30 : 0;
+  return 96 + Math.max(rows, 1) * 30 + externalExtra;
+}
+
+export type ExposureExternalVerdictRow = {
+  key: 'confirmed' | 'not_exposed' | 'unconfirmed';
+  label: string;
+  tone: string;
+  facts: ExposureExternalReachabilityFact[];
+  targets: string[];
+  evidence: string;
+  title: string;
+};
+
+function externalFactTarget(fact: ExposureExternalReachabilityFact): string {
+  return `${fact.external_ip}:${fact.port}`;
+}
+
+function externalFactSummary(fact: ExposureExternalReachabilityFact): string {
+  const parts: string[] = [];
+  const outcome = EXPOSURE_OUTCOME_META[fact.outcome]?.label ?? fact.outcome;
+  if (outcome) parts.push(outcome);
+  if (fact.local_port != null) parts.push(`本机端口 ${fact.local_port}`);
+  if (fact.inbound_match) {
+    parts.push(EXPOSURE_INBOUND_MATCH_LABELS[fact.inbound_match] ?? fact.inbound_match);
+  }
+  if (fact.marker_hops != null) parts.push(`跳数 ${fact.marker_hops}`);
+  if (fact.dscp_cleared) parts.push('DSCP 已清零');
+  if (fact.local_inbound) parts.push(`入站 ${fact.local_inbound}`);
+  if (fact.observed_source_ip) parts.push(`源 ${fact.observed_source_ip}`);
+  if (fact.inbound_ambiguous) parts.push('多条候选/共享入站');
+  return parts.join(' · ');
+}
+
+/**
+ * 外部地址可达性按判定分组：证明（终止在本机）/ 证伪（未到达本机）/ 未决（无法确认）。
+ * 组内保留逐目标事实；`title` 附归属依据与信标跳数（与报告正文同口径）。
+ */
+export function groupExposureExternalReachability(
+  exposure: HostExposureFact,
+): ExposureExternalVerdictRow[] {
+  const buckets: Record<ExposureExternalVerdictRow['key'], ExposureExternalReachabilityFact[]> = {
+    confirmed: [],
+    not_exposed: [],
+    unconfirmed: [],
+  };
+  for (const fact of exposure.external_reachability ?? []) {
+    const key =
+      fact.terminated_at_host === 'confirmed'
+        ? 'confirmed'
+        : fact.terminated_at_host === 'not_exposed'
+          ? 'not_exposed'
+          : 'unconfirmed';
+    buckets[key].push(fact);
+  }
+  const order: ExposureExternalVerdictRow['key'][] = ['confirmed', 'not_exposed', 'unconfirmed'];
+  const rows: ExposureExternalVerdictRow[] = [];
+  for (const key of order) {
+    const facts = buckets[key];
+    if (facts.length === 0) continue;
+    const meta = EXPOSURE_VERDICT_META[key] ?? { label: key, tone: 'text-ink-soft' };
+    const targets = facts.map(externalFactTarget);
+    const details = facts.map((fact) => {
+      const summary = externalFactSummary(fact);
+      return `${externalFactTarget(fact)}${summary ? `（${summary}）` : ''}`;
+    });
+    const evidence =
+      details.length <= 2
+        ? details.join('；')
+        : `${details.length} 个目标：${details.slice(0, 2).join('；')} …`;
+    const titleLines = [`判定：${meta.label}（${facts.length} 个目标）`];
+    for (const fact of facts) {
+      const summary = externalFactSummary(fact);
+      titleLines.push(
+        `${fact.proto}/${fact.family}/${fact.external_ip}:${fact.port}` +
+          (summary ? ` · ${summary}` : '') +
+          (fact.port_source ? ` · 端口来源 ${fact.port_source}` : '') +
+          (fact.scan_state ? ` · 扫描 ${fact.scan_state}` : '') +
+          (fact.sharing ? ` · ${fact.sharing}` : ''),
+      );
+    }
+    rows.push({ key, label: meta.label, tone: meta.tone, facts, targets, evidence, title: titleLines.join('\n') });
+  }
+  return rows;
 }
