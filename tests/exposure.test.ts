@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   EXPOSURE_PANEL_NETWORK_LIMIT,
+  exposureExternalConclusion,
   exposureNetworkEvidence,
   exposurePanelHeight,
   groupExposureExternalReachability,
@@ -351,6 +352,60 @@ test('外部地址可达性按判定分组：证明 / 证伪 / 未决', () => {
   assert.equal(rows[2].label, '未决（无法确认）');
   assert.match(rows[0].evidence, /探测信标/);
   assert.match(rows[0].evidence, /跳数 6/);
+  assert.match(rows[0].claim, /确认|暴露/);
   assert.match(rows[0].title, /本机端口 8080/);
   assert.ok(exposurePanelHeight(exposure) > exposurePanelHeight(fact()));
+});
+
+test('外部地址结论与证明/证伪/未决命题同报告口径，证据不截断', () => {
+  const exposure = fact({
+    external_reachability: Array.from({ length: 11 }, (_, index) => ({
+      vantage_id: 'internet',
+      external_ip: '1.14.157.44',
+      family: 'v4',
+      kind: 'eip',
+      proto: 'tcp',
+      port: 80 + index,
+      outcome: 'reachable',
+      terminated_at_host: 'unconfirmed',
+      local_inbound: 'not_observed',
+      port_source: 'scan_fresh',
+      observed_source_ip: '114.132.225.16',
+    })),
+  });
+  const rows = groupExposureExternalReachability(exposure);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].key, 'unconfirmed');
+  assert.match(rows[0].claim, /11 个目标是否终止在本机未决/);
+  assert.equal(rows[0].evidence.split('；').length, 11, '证据要覆盖全部目标，不在派生层截断');
+  const conclusion = exposureExternalConclusion(exposure);
+  assert.ok(conclusion);
+  assert.match(conclusion, /^结论：/);
+  assert.match(conclusion, /11 个外部地址端口实测结果中 11 个可达/);
+  assert.match(conclusion, /确认到达本机 0 个、判定未到达本机 0 个、无法确认 11 个/);
+});
+
+test('外部地址结论：无确认暴露时给出「可达 ≠ 终止在本机」的全否定表述', () => {
+  const exposure = fact({
+    external_reachability: [
+      {
+        vantage_id: 'internet',
+        external_ip: '10.1.2.3',
+        family: 'v4',
+        kind: 'eip',
+        proto: 'tcp',
+        port: 443,
+        outcome: 'reachable',
+        terminated_at_host: 'not_exposed',
+        local_inbound: 'not_observed',
+        port_source: 'scan_fresh',
+      },
+    ],
+  });
+  const conclusion = exposureExternalConclusion(exposure);
+  assert.match(conclusion ?? '', /未终止在本机/);
+  assert.match(conclusion ?? '', /无暴露面/);
+  const rows = groupExposureExternalReachability(exposure);
+  assert.match(rows[0].claim, /未终止在本机/);
+  assert.equal(exposureExternalConclusion(fact()), null);
 });

@@ -4,6 +4,15 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.13.0] - 2026-12-30
+
+### Changed
+
+- **暴露面「外部地址」段补全与报告同口径的内容**：新增 `exposureExternalConclusion()`
+  给出「结论：」行（与 agentd 调查报告同口径，从结构化事实反推）；分组行改为「判定 / 结论 /
+  证据」三列，每组的命题（证明 / 证伪 / 未决）写进 `claim`，证据列不再只取前两个目标 +
+  省略号，而是全部目标（紧凑卡片靠 `line-clamp` 折叠，详情面板完整展开）。
+
 ## [0.12.0] - 2026-12-30
 
 ### Added

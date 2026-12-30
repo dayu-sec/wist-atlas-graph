@@ -339,8 +339,11 @@ export type ExposureExternalVerdictRow = {
   key: 'confirmed' | 'not_exposed' | 'unconfirmed';
   label: string;
   tone: string;
+  /** 命题（与 agentd 调查报告的「证明 / 证伪 / 未决」同口径）：这组结论主张什么。 */
+  claim: string;
   facts: ExposureExternalReachabilityFact[];
   targets: string[];
+  /** 证据：逐目标事实，**完整列表**（不在这里截断，展示层按需折叠）。 */
   evidence: string;
   title: string;
 };
@@ -366,8 +369,33 @@ function externalFactSummary(fact: ExposureExternalReachabilityFact): string {
 }
 
 /**
+ * 外部地址可达性结论（与 agentd 调查报告的「结论：」同口径，从结构化事实反推）。
+ * 没有外部地址实测时返回 null。
+ */
+export function exposureExternalConclusion(exposure: HostExposureFact): string | null {
+  const facts = exposure.external_reachability ?? [];
+  if (facts.length === 0) return null;
+  const total = facts.length;
+  const reachable = facts.filter((fact) => fact.outcome === 'reachable').length;
+  const confirmed = facts.filter((fact) => fact.terminated_at_host === 'confirmed').length;
+  const notExposed = facts.filter((fact) => fact.terminated_at_host === 'not_exposed').length;
+  const unconfirmed = total - confirmed - notExposed;
+  if (confirmed === 0 && notExposed === total) {
+    return `结论：${total} 个外部地址端口实测结果中 ${reachable} 个可达；判定这些可达连接未终止在本机（可能停在客户其他主机 / LB / 反代 / NAT），本机在这些外部地址:端口上无暴露面。`;
+  }
+  const exposed = confirmed > 0 ? `本机对互联网暴露面：确认暴露 ${confirmed} 个端口；` : '';
+  return `结论：${exposed}${total} 个外部地址端口实测结果中 ${reachable} 个可达：确认到达本机 ${confirmed} 个、判定未到达本机 ${notExposed} 个、无法确认 ${unconfirmed} 个；可达不等于终止在本机（可能是客户其他主机 / LB / 反代 / NAT）。`;
+}
+
+const EXPOSURE_EXTERNAL_CLAIMS: Record<ExposureExternalVerdictRow['key'], (count: number) => string> = {
+  confirmed: (count) => `本机对外暴露 ${count} 个端口（terminated_at_host=confirmed）`,
+  not_exposed: (count) => `这 ${count} 个目标未终止在本机（可达 ≠ 终止在本机）`,
+  unconfirmed: (count) => `${count} 个目标是否终止在本机未决（terminated_at_host=unconfirmed）`,
+};
+
+/**
  * 外部地址可达性按判定分组：证明（终止在本机）/ 证伪（未到达本机）/ 未决（无法确认）。
- * 组内保留逐目标事实；`title` 附归属依据与信标跳数（与报告正文同口径）。
+ * 组内保留逐目标事实（`claim` = 命题，`evidence` = 全部目标的证据）；`title` 附归属依据与信标跳数。
  */
 export function groupExposureExternalReachability(
   exposure: HostExposureFact,
@@ -397,10 +425,7 @@ export function groupExposureExternalReachability(
       const summary = externalFactSummary(fact);
       return `${externalFactTarget(fact)}${summary ? `（${summary}）` : ''}`;
     });
-    const evidence =
-      details.length <= 2
-        ? details.join('；')
-        : `${details.length} 个目标：${details.slice(0, 2).join('；')} …`;
+    const evidence = details.join('；');
     const titleLines = [`判定：${meta.label}（${facts.length} 个目标）`];
     for (const fact of facts) {
       const summary = externalFactSummary(fact);
@@ -412,7 +437,16 @@ export function groupExposureExternalReachability(
           (fact.sharing ? ` · ${fact.sharing}` : ''),
       );
     }
-    rows.push({ key, label: meta.label, tone: meta.tone, facts, targets, evidence, title: titleLines.join('\n') });
+    rows.push({
+      key,
+      label: meta.label,
+      tone: meta.tone,
+      claim: EXPOSURE_EXTERNAL_CLAIMS[key](facts.length),
+      facts,
+      targets,
+      evidence,
+      title: titleLines.join('\n'),
+    });
   }
   return rows;
 }
