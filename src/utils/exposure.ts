@@ -352,6 +352,22 @@ function externalFactTarget(fact: ExposureExternalReachabilityFact): string {
   return `${fact.external_ip}:${fact.port}`;
 }
 
+/**
+ * 本机入站观测的取值 → 人读文案（与 agentd 调查报告同口径）：
+ * `syn_from_<ip>:<port>` 是命中的入站 SYN，`not_observed` 是观测可用但没看到可归属 SYN，
+ * `unavailable` 是观测器本身不可用。原始 token 不能直接掳给用户看。
+ */
+export function exposureInboundSummary(raw: string | null | undefined): string {
+  const value = (raw ?? '').trim();
+  if (!value) return '';
+  if (value.startsWith('syn_from_')) {
+    return `本机入站 SYN ${value.slice('syn_from_'.length)}`;
+  }
+  if (value === 'not_observed') return '本机入站未观测到可归属 SYN';
+  if (value === 'unavailable') return '本机入站观测不可用';
+  return `入站 ${value}`;
+}
+
 function externalFactSummary(fact: ExposureExternalReachabilityFact): string {
   const parts: string[] = [];
   const outcome = EXPOSURE_OUTCOME_META[fact.outcome]?.label ?? fact.outcome;
@@ -362,7 +378,8 @@ function externalFactSummary(fact: ExposureExternalReachabilityFact): string {
   }
   if (fact.marker_hops != null) parts.push(`跳数 ${fact.marker_hops}`);
   if (fact.dscp_cleared) parts.push('DSCP 已清零');
-  if (fact.local_inbound) parts.push(`入站 ${fact.local_inbound}`);
+  const inbound = exposureInboundSummary(fact.local_inbound);
+  if (inbound) parts.push(inbound);
   if (fact.observed_source_ip) parts.push(`源 ${fact.observed_source_ip}`);
   if (fact.inbound_ambiguous) parts.push('多条候选/共享入站');
   return parts.join(' · ');

@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   EXPOSURE_PANEL_NETWORK_LIMIT,
   exposureExternalConclusion,
+  exposureInboundSummary,
   exposureNetworkEvidence,
   exposurePanelHeight,
   groupExposureExternalReachability,
@@ -354,7 +355,19 @@ test('外部地址可达性按判定分组：证明 / 证伪 / 未决', () => {
   assert.match(rows[0].evidence, /跳数 6/);
   assert.match(rows[0].claim, /确认|暴露/);
   assert.match(rows[0].title, /本机端口 8080/);
+  // 入站观测原始 token 不能留给页面直接看。
+  assert.match(rows[0].evidence, /本机入站 SYN 1.14.157.44:28842/);
+  assert.match(rows[2].evidence, /本机入站观测不可用/);
+  assert.doesNotMatch(rows[2].evidence, /unavailable/);
   assert.ok(exposurePanelHeight(exposure) > exposurePanelHeight(fact()));
+});
+
+test('入站观测取值翻译成报告口径文案', () => {
+  assert.equal(exposureInboundSummary('syn_from_1.2.3.4:51000'), '本机入站 SYN 1.2.3.4:51000');
+  assert.equal(exposureInboundSummary('not_observed'), '本机入站未观测到可归属 SYN');
+  assert.equal(exposureInboundSummary('unavailable'), '本机入站观测不可用');
+  assert.equal(exposureInboundSummary(''), '');
+  assert.equal(exposureInboundSummary(null), '');
 });
 
 test('外部地址结论与证明/证伪/未决命题同报告口径，证据不截断', () => {
@@ -378,6 +391,8 @@ test('外部地址结论与证明/证伪/未决命题同报告口径，证据不
   assert.equal(rows[0].key, 'unconfirmed');
   assert.match(rows[0].claim, /11 个目标是否终止在本机未决/);
   assert.equal(rows[0].evidence.split('；').length, 11, '证据要覆盖全部目标，不在派生层截断');
+  assert.match(rows[0].evidence, /本机入站未观测到可归属 SYN/);
+  assert.doesNotMatch(rows[0].evidence, /not_observed/);
   const conclusion = exposureExternalConclusion(exposure);
   assert.ok(conclusion);
   assert.match(conclusion, /^结论：/);

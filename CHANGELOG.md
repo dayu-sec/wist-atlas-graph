@@ -4,6 +4,18 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.13.1] - 2026-12-30
+
+### Fixed
+
+- 暴露面「外部地址」表列头改为 **判定 / 命题 / 证据**（之前第二列叫「结论」但放的是
+  命题），结论单独一行；证据不再在紧凑卡片里被 `line-clamp` 截断。
+- 入站观测取值 `local_inbound` 不再直接露出原始 token：`syn_from_*` → 「本机入站 SYN
+  <ip:port>」、`not_observed` → 「本机入站未观测到可归属 SYN」、`unavailable` →
+  「本机入站观测不可用」（新增 `exposureInboundSummary()`）。
+- 卡片顶部「实测可达」改名「灯塔可达」，并在有外部地址实测时另列「外部地址可达」——
+  两个「可达」不是同一口径（前者是灯塔回连 `reachability`，后者是 `external_reachability`）。
+
 ## [0.13.0] - 2026-12-30
 
 ### Changed
