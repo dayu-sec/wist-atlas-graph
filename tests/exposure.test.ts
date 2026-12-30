@@ -390,6 +390,8 @@ test('外部地址结论与证明/证伪/未决命题同报告口径，证据不
   assert.equal(rows.length, 1);
   assert.equal(rows[0].key, 'unconfirmed');
   assert.match(rows[0].claim, /11 个目标是否终止在本机未决/);
+  assert.equal(rows[0].items.length, 11, '每个目标一条证据（展示层一条一行）');
+  assert.equal(rows[0].items[0].target, '1.14.157.44:80');
   assert.equal(rows[0].evidence.split('；').length, 11, '证据要覆盖全部目标，不在派生层截断');
   assert.match(rows[0].evidence, /本机入站未观测到可归属 SYN/);
   assert.doesNotMatch(rows[0].evidence, /not_observed/);

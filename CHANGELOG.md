@@ -4,6 +4,15 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.13.2] - 2026-12-30
+
+### Changed
+
+- **暴露面「外部地址」段改成竖向分块、不再挤成三列表格**：结论单独一行；每个判定（证明 /
+  证伪 / 未决）一块；证据一个目标一行（`ExposureExternalVerdictRow.items`，每项含
+  `target` / `summary` / `title`），不再把 11 个目标用「；」拼成一段。
+- `exposurePanelHeight()` 估算同步计入逐目标行数（实际高度仍由宿主实测回填）。
+
 ## [0.13.1] - 2026-12-30
 
 ### Fixed

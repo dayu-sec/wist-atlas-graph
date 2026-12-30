@@ -3,62 +3,67 @@ import {
   groupExposureExternalReachability,
   type HostExposureFact,
 } from '../index';
-import { EXPOSURE_GRID } from './ExposureNetworkTable';
 
 type Props = {
   exposure: HostExposureFact;
-  /** 紧凑卡片：单行截断；详情面板展开时允许换行。 */
+  /** 紧凑卡片 vs 详情面板：只影响字号 / 行距，不再截断证据。 */
   dense?: boolean;
 };
 
 /**
- * 外部地址可达性：先给「结论」（与 agentd 调查报告同口径），再按判定分组展示
- * 证明 / 证伪 / 未决（列 = 判定 / 命题 / 证据）。
+ * 外部地址可达性：先给「结论」（与 agentd 调查报告同口径），再按判定分块展示
+ * 证明 / 证伪 / 未决——每块是「判定 + 命题 + 共 N 个目标」，证据**一个目标一行**。
  *
- * 证据列是逐目标的**完整**列表（不在派生层与密集卡片里截断，卡片高度由实测回填）；
- * 完整归属依据与信标跳数在悬停提示 `title` 里。
+ * 之前把「判定 / 命题 / 证据」挤在一张三列表格里，证据又把 11 个目标用「；」拼成一段，
+ * 窄列换行后完全读不动。这里改成竖向堆叠，每块之间留空。
  */
 export default function ExposureExternalTable({ exposure, dense = true }: Props) {
   const rows = groupExposureExternalReachability(exposure);
   if (rows.length === 0) return null;
   const conclusion = exposureExternalConclusion(exposure);
-  const grid = EXPOSURE_GRID;
-  const textSize = dense ? 'text-[10px] leading-3' : 'text-[10px] leading-4';
+  const bodySize = dense ? 'text-[10px] leading-3' : 'text-[10px] leading-4';
 
   return (
-    <div className="min-w-0">
-      <div className="flex flex-wrap items-baseline gap-x-2">
-        <span className="text-[9px] font-medium uppercase tracking-[0.08em] text-ink-faint">
+    <div className="min-w-0 space-y-2">
+      <div>
+        <div className="text-[9px] font-medium uppercase tracking-[0.08em] text-ink-faint">
           外部地址
-        </span>
+        </div>
         {conclusion ? (
-          <span className={`text-ink-soft break-words ${textSize}`} title={conclusion}>
+          <p
+            className={`mt-1 break-words text-ink-soft ${dense ? 'text-[10px] leading-4' : 'text-[11px] leading-5'}`}
+            title={conclusion}
+          >
             {conclusion}
-          </span>
+          </p>
         ) : null}
       </div>
-      <div
-        className={`${grid} mt-1 border-b border-line-soft pb-1 text-[9px] font-medium uppercase tracking-[0.08em] text-ink-faint`}
-      >
-        <span>判定</span>
-        <span>命题</span>
-        <span>证据</span>
-      </div>
-      <ul className={dense ? 'mt-1 space-y-0.5' : 'mt-1 space-y-1'}>
-        {rows.map((row) => (
-          <li key={row.key} className={`${grid} py-0.5 ${textSize}`}>
-            <span className={`${row.tone} font-medium break-words`} title={row.label}>
+      {rows.map((row) => (
+        <div key={row.key} className="border-t border-line-soft pt-1.5">
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className={`shrink-0 font-semibold ${row.tone} ${bodySize}`}>
               {row.label}
             </span>
-            <span className="text-ink-soft break-words" title={row.claim}>
+            <span className={`break-words text-ink-soft ${bodySize}`} title={row.claim}>
               {row.claim}
             </span>
-            <span className="text-ink-mute break-words" title={row.title}>
-              {row.evidence}
-            </span>
-          </li>
-        ))}
-      </ul>
+          </div>
+          <ul className={dense ? 'mt-1 space-y-0.5' : 'mt-1 space-y-1'}>
+            {row.items.map((item) => (
+              <li
+                key={item.target}
+                className={`flex flex-wrap items-baseline gap-x-2 ${bodySize}`}
+                title={item.title}
+              >
+                <span className="font-mono text-[9.5px] text-ink-soft">{item.target}</span>
+                {item.summary ? (
+                  <span className="break-words text-ink-mute">{item.summary}</span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
     </div>
   );
 }

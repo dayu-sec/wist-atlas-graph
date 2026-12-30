@@ -328,10 +328,14 @@ export function exposurePanelHeight(exposure: HostExposureFact): number {
   const rows =
     Math.min(networks.length, EXPOSURE_PANEL_NETWORK_LIMIT) +
     (networks.length > EXPOSURE_PANEL_NETWORK_LIMIT ? 1 : 0);
-  const externalRows = groupExposureExternalReachability(exposure).length;
+  const externalGroups = groupExposureExternalReachability(exposure);
+  const externalItems = externalGroups.reduce((sum, row) => sum + row.items.length, 0);
   // 84 是内边距 / 标题行 / 表头 / 底部说明的固定开销；每行 18px（10px 字 + 行距）。
-  // 证据文字折到两行时实测会更大，宿主侧按实际高度回填布局。
-  const externalExtra = externalRows > 0 ? 22 + externalRows * 18 : 0;
+  // 外部地址块：结论行 + 每块判定行 + 逐目标一行；实际高度由宿主渲染后实测回填。
+  const externalExtra =
+    externalGroups.length > 0
+      ? 18 + externalGroups.length * 18 + externalItems * 18
+      : 0;
   return 84 + Math.max(rows, 1) * 18 + externalExtra;
 }
 
@@ -343,8 +347,19 @@ export type ExposureExternalVerdictRow = {
   claim: string;
   facts: ExposureExternalReachabilityFact[];
   targets: string[];
-  /** 证据：逐目标事实，**完整列表**（不在这里截断，展示层按需折叠）。 */
+  /** 逐目标证据（展示层**一条一行**，不要拼成一段挤在一起）。 */
+  items: ExposureExternalFactItem[];
+  /** 证据的纯文本拼接（供 title / 测试用；展示层用 `items`）。 */
   evidence: string;
+  title: string;
+};
+
+export type ExposureExternalFactItem = {
+  /** `ip:port` */
+  target: string;
+  /** 该目标的实测摘要（可达 · 本机入站 … · 源 …） */
+  summary: string;
+  /** 含端口来源 / 扫描状态 / 共享属性的悬停提示 */
   title: string;
 };
 
@@ -438,22 +453,23 @@ export function groupExposureExternalReachability(
     if (facts.length === 0) continue;
     const meta = EXPOSURE_VERDICT_META[key] ?? { label: key, tone: 'text-ink-soft' };
     const targets = facts.map(externalFactTarget);
-    const details = facts.map((fact) => {
+    const items: ExposureExternalFactItem[] = facts.map((fact) => {
       const summary = externalFactSummary(fact);
-      return `${externalFactTarget(fact)}${summary ? `（${summary}）` : ''}`;
-    });
-    const evidence = details.join('；');
-    const titleLines = [`判定：${meta.label}（${facts.length} 个目标）`];
-    for (const fact of facts) {
-      const summary = externalFactSummary(fact);
-      titleLines.push(
+      const title =
         `${fact.proto}/${fact.family}/${fact.external_ip}:${fact.port}` +
-          (summary ? ` · ${summary}` : '') +
-          (fact.port_source ? ` · 端口来源 ${fact.port_source}` : '') +
-          (fact.scan_state ? ` · 扫描 ${fact.scan_state}` : '') +
-          (fact.sharing ? ` · ${fact.sharing}` : ''),
-      );
-    }
+        (summary ? ` · ${summary}` : '') +
+        (fact.port_source ? ` · 端口来源 ${fact.port_source}` : '') +
+        (fact.scan_state ? ` · 扫描 ${fact.scan_state}` : '') +
+        (fact.sharing ? ` · ${fact.sharing}` : '');
+      return { target: externalFactTarget(fact), summary, title };
+    });
+    const evidence = items
+      .map((item) => `${item.target}${item.summary ? `（${item.summary}）` : ''}`)
+      .join('；');
+    const titleLines = [
+      `判定：${meta.label}（${facts.length} 个目标）`,
+      ...items.map((item) => item.title),
+    ];
     rows.push({
       key,
       label: meta.label,
@@ -461,6 +477,7 @@ export function groupExposureExternalReachability(
       claim: EXPOSURE_EXTERNAL_CLAIMS[key](facts.length),
       facts,
       targets,
+      items,
       evidence,
       title: titleLines.join('\n'),
     });
