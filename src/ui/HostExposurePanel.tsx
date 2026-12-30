@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import type { HostExposureFact } from '../index';
 import {
   EXPOSURE_LEVEL_LABELS,
@@ -11,13 +12,16 @@ import ExposureExternalTable from './ExposureExternalTable';
 
 type Props = {
   exposure: HostExposureFact;
+  /** 内容实际高度（px）：布局用它给信息卡设高度，不再按行数估算留白。 */
+  onHeightChange?: (height: number) => void;
 };
 
 /**
- * 主机页右侧的「暴露面」信息卡：按灯塔侧网络展示「网络 / 结论 / 证据」。
- * 高度由 `exposurePanelHeight(exposure)` 计算、由布局预留，内容不会溢出。
+ * 主机带下方的「暴露面」信息卡：按灯塔侧网络展示「网络 / 结论 / 证据」。
+ * 高度由卡片内容实测回传（`onHeightChange`），布局不再靠估算预留，避免底部留白。
  */
-export default function HostExposurePanel({ exposure }: Props) {
+export default function HostExposurePanel({ exposure, onHeightChange }: Props) {
+  const rootRef = useRef<HTMLDivElement>(null);
   const threat = EXPOSURE_THREAT_META[exposure.threat_level] ?? EXPOSURE_THREAT_META.unknown;
   const level =
     typeof exposure.network_exposure_level === 'number'
@@ -33,8 +37,24 @@ export default function HostExposurePanel({ exposure }: Props) {
     (listener) => listener.bind_scope !== 'loopback',
   ).length;
 
+  useEffect(() => {
+    const element = rootRef.current;
+    if (!element || !onHeightChange) return;
+    const report = () => {
+      const height = Math.ceil(element.getBoundingClientRect().height);
+      if (height > 0) onHeightChange(height);
+    };
+    report();
+    const observer = new ResizeObserver(report);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [exposure, onHeightChange]);
+
   return (
-    <div className="flex h-full flex-col rounded-xl border border-line bg-surface px-4 py-3">
+    <div
+      ref={rootRef}
+      className="flex flex-col rounded-xl border border-line bg-surface px-4 py-3"
+    >
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-mute">
           暴露面
@@ -58,20 +78,20 @@ export default function HostExposurePanel({ exposure }: Props) {
         </span>
       </div>
 
-      <div className="mt-2 min-h-0 flex-1 overflow-hidden">
+      <div className="mt-2">
         <ExposureNetworkTable
           exposure={exposure}
           limit={EXPOSURE_PANEL_NETWORK_LIMIT}
           dense
         />
         {exposure.external_reachability?.length ? (
-          <div className="mt-2">
+          <div className="mt-2 border-t border-line-soft pt-1.5">
             <ExposureExternalTable exposure={exposure} dense />
           </div>
         ) : null}
       </div>
 
-      <p className="mt-1 text-[9px] leading-3 text-ink-faint">
+      <p className="mt-2 text-[9px] leading-3 text-ink-faint">
         威胁等级是网关声明的映射，不是实测危险判定
       </p>
     </div>

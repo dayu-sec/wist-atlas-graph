@@ -16,6 +16,13 @@ type Props = {
   dense?: boolean;
 };
 
+/**
+ * 「网络 / 结论 / 证据」三列共用的网格模板。
+ * 外部地址表复用同一份，两块的「证据」列才能上下对齐。
+ */
+export const EXPOSURE_GRID =
+  'grid grid-cols-[minmax(100px,0.6fr)_minmax(88px,0.5fr)_minmax(0,3.4fr)] items-start gap-2';
+
 function directionText(row: ExposureNetworkRow): string {
   return row.directionLabels.length > 0
     ? row.directionLabels.join(' / ')
@@ -71,9 +78,7 @@ export default function ExposureNetworkTable({ exposure, limit, dense = true }: 
   }
   const visible = limit != null ? networks.slice(0, limit) : networks;
   const overflow = limit != null ? networks.length - visible.length : 0;
-  const grid = dense
-    ? 'grid grid-cols-[0.8fr_0.9fr_2.3fr] items-start gap-2'
-    : 'grid grid-cols-[0.8fr_0.9fr_2fr] items-start gap-2';
+  const grid = EXPOSURE_GRID;
 
   return (
     <div className="min-w-0">

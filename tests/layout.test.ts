@@ -145,7 +145,7 @@ test('聚焦版式：一台主机 + 网段时成立，网段紧跟在主机右�
   assert.ok(layout.positions.net1.x > layout.positions.h1.x, '网段在主机右侧');
 });
 
-test('聚焦版式：暴露面信息卡排在主机右侧（网络接口下方）', () => {
+test('聚焦版式：暴露面信息卡排在主机带下方，横跨整条卡带', () => {
   const host = node('h1', 'HostInventory');
   const segment = node('net1', 'NetworkSegment', { cidr: '10.0.0.0/24' });
   const source = graph(
@@ -157,8 +157,18 @@ test('聚焦版式：暴露面信息卡排在主机右侧（网络接口下方�
   const box = layout.infoBoxes?.[0];
   assert.ok(box, '应包含暴露面信息卡');
   assert.equal(box.id, 'host-exposure');
-  assert.ok(box.x > layout.positions.h1.x, '信息卡在主机右侧');
-  assert.ok(box.y > layout.positions.net1.y, '信息卡在网络接口下方');
+  const hostDims = nodeDims('HostInventory');
+  const segmentDims = nodeDims('NetworkSegment');
+  assert.equal(
+    box.x,
+    layout.positions.h1.x - hostDims.width / 2,
+    '信息卡左边界与主机卡左边界对齐',
+  );
+  assert.ok(box.y > layout.positions.h1.y + hostDims.height / 2, '信息卡在主机卡下方');
+  assert.ok(
+    box.y > layout.positions.net1.y + segmentDims.height / 2,
+    '信息卡在网络接口下方',
+  );
   assert.equal(box.height, 130);
 });
 
@@ -187,8 +197,10 @@ test('聚焦版式：暴露面信息卡的右边界与卡片带对齐，不独�
     ...segments.map((item) => layout.positions[item.id].x + segmentWidth / 2),
     ...containers.map((item) => layout.positions[item.id].x + containerWidth / 2),
   );
+  const hostLeft = layout.positions.h1.x - nodeDims('HostInventory').width / 2;
+  assert.equal(box.x, hostLeft, '信息卡左边界与卡带左对齐');
   assert.equal(box.x + box.width, bandRight, '信息卡右边界应落在最宽卡带的右边界上');
-  assert.ok(box.width < 1417 - box.x, '信息卡不应撑满可用宽度');
+  assert.ok(box.width < 1417, '信息卡不应撑满可用宽度');
   assert.ok(box.width >= 320, '信息卡至少保留两列的最小宽度');
 });
 

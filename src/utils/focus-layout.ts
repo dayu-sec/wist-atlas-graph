@@ -49,8 +49,6 @@ const BAND_GAP = 44;
 const LANE_HEADER = 36;
 /** 「暴露面」信息卡的最小宽度：监听 / 可达两列再窄就挤成一团了。 */
 const EXPOSURE_MIN_WIDTH = 320;
-/** 没有任何卡片带可对齐时（只有主机卡）暴露面信息卡的默认宽度。 */
-const EXPOSURE_DEFAULT_WIDTH = 720;
 
 /**
  * 「聚焦视图」布局：一台主机 + 一圈直连对象。
@@ -539,19 +537,18 @@ function placeHostBand(
     segmentsWidth = box.width;
   }
 
-  // 主机暴露面等附加信息卡放在主机右侧（网络接口下方），不挤在主机卡里。
+  // 主机暴露面等附加信息卡排在主机带下方（主机卡与网络接口带之下），横跨整条卡带。
   // 宽度只给一个占位值：等整张图的卡带都摆完，再由 alignInfoBoxRightEdge 对齐右边界。
   let exposure: InfoBox | undefined;
   if (exposureHeight != null && infoBoxes) {
-    const left = hostDims.width + SECTION_GAP;
-    const top = segments.length > 0 ? segmentsBottom + 20 : 0;
+    const top = Math.max(height, segmentsBottom) + 20;
     exposure = {
       id: 'host-exposure',
-      x: left,
+      x: 0,
       y: top,
       width: Math.max(
         EXPOSURE_MIN_WIDTH,
-        segmentsWidth > 0 ? segmentsWidth : EXPOSURE_DEFAULT_WIDTH,
+        segmentsWidth > 0 ? segmentsWidth : width,
       ),
       height: exposureHeight,
     };

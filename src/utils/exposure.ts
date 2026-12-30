@@ -322,16 +322,17 @@ export function exposureNetworkEvidence(row: ExposureNetworkRow): string {
   return `${row.vantages.join(' / ')} · ${parts.join(' · ')}`;
 }
 
-/** 暴露面信息卡高度：按「网络」行数与外部地址判定行数算，保证布局里预留的盒子刚好装下。 */
+/** 暴露面信息卡高度：按「网络」行数与外部地址判定行数估算（宿主渲染后以实测高度回填）。 */
 export function exposurePanelHeight(exposure: HostExposureFact): number {
   const networks = groupExposureNetworks(exposure);
   const rows =
     Math.min(networks.length, EXPOSURE_PANEL_NETWORK_LIMIT) +
     (networks.length > EXPOSURE_PANEL_NETWORK_LIMIT ? 1 : 0);
   const externalRows = groupExposureExternalReachability(exposure).length;
-  // 96 是标题行 / 表头 / 底部说明的固定开销；每行留 30px 给最多两行的证据文字。
-  const externalExtra = externalRows > 0 ? 20 + externalRows * 30 : 0;
-  return 96 + Math.max(rows, 1) * 30 + externalExtra;
+  // 84 是内边距 / 标题行 / 表头 / 底部说明的固定开销；每行 18px（10px 字 + 行距）。
+  // 证据文字折到两行时实测会更大，宿主侧按实际高度回填布局。
+  const externalExtra = externalRows > 0 ? 22 + externalRows * 18 : 0;
+  return 84 + Math.max(rows, 1) * 18 + externalExtra;
 }
 
 export type ExposureExternalVerdictRow = {

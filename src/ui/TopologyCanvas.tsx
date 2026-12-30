@@ -342,11 +342,17 @@ export default function TopologyCanvas({
   const focusNodeIdRef = useRef<string | null>(focusNodeId);
   const annotationsRef = useRef<LaneAnnotation[]>([]);
 
-  // 暴露面信息卡高度：先于布局算好，让布局在主机右侧预留出一个刚好装下的盒子。
-  const exposureHeight = useMemo(() => {
+  // 暴露面信息卡高度：先按行数估一个初值让布局能排，渲染后由卡片实测高度回填，
+  // 避免估算偏高在卡片底部留白 / 偏低把内容裁掉。
+  const exposureEstimate = useMemo(() => {
     const exposure = hostTopology?.exposureFact ?? null;
     return exposure ? exposurePanelHeight(exposure) : null;
   }, [hostTopology?.exposureFact]);
+  const [exposureMeasured, setExposureMeasured] = useState<number | null>(null);
+  useEffect(() => {
+    setExposureMeasured(null);
+  }, [hostTopology?.exposureFact]);
+  const exposureHeight = exposureMeasured ?? exposureEstimate;
 
   const hostStats = useMemo<HostStats | undefined>(() => {
     if (!visibleGraph) return undefined;
@@ -930,7 +936,10 @@ export default function TopologyCanvas({
             style={{ width: box.width, height: box.height }}
           >
             {box.id === 'host-exposure' && hostTopology?.exposureFact ? (
-              <HostExposurePanel exposure={hostTopology.exposureFact} />
+              <HostExposurePanel
+                exposure={hostTopology.exposureFact}
+                onHeightChange={setExposureMeasured}
+              />
             ) : null}
           </div>
         ))}

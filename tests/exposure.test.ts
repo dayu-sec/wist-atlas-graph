@@ -290,7 +290,7 @@ test('信息卡高度按网络行数增长，并封顶到展示上限', () => {
     })),
   });
   // 上限 N 行 + 1 行「另有 N 个网络」。
-  assert.equal(exposurePanelHeight(many), 96 + (EXPOSURE_PANEL_NETWORK_LIMIT + 1) * 30);
+  assert.equal(exposurePanelHeight(many), 84 + (EXPOSURE_PANEL_NETWORK_LIMIT + 1) * 18);
 });
 
 test('外部地址可达性按判定分组：证明 / 证伪 / 未决', () => {
