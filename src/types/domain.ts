@@ -198,6 +198,62 @@ export type ExposureExternalReachabilityFact = {
   marker_hops?: number | null;
   dscp_cleared?: boolean | null;
   inbound_ambiguous?: boolean | null;
+  /** 本次探测耗时（毫秒；v4）。 */
+  latency_ms?: number | null;
+  /** 本目标探测窗口开始/结束（RFC3339 UTC；v4）。 */
+  started_at?: string | null;
+  finished_at?: string | null;
+  /** 命中的入站 SYN 的 TTL / TOS 字节（v4）。 */
+  hit_ttl?: number | null;
+  hit_tos?: number | null;
+  /** 灯塔本地源 IP / 源端口（NAT 前；v4）。 */
+  source_ip?: string | null;
+  source_port?: number | null;
+};
+
+/** 外部地址实测探测会话元信息（`exposureFact.external_probes[]`，v4）。 */
+export type ExposureExternalProbeFact = {
+  vantage_id: string;
+  vantage_kind?: string | null;
+  lighthouse_id?: string | null;
+  vantage_network?: string | null;
+  lighthouse_label?: string | null;
+  observed_source_ip?: string | null;
+  probe_id?: string | null;
+  /** `existing_listener` / `test_listener`。 */
+  mode?: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+  coverage: ExposureCoverageFact;
+};
+
+/** 外部地址实测覆盖计数（读到 / 被拒 / 跳过）。 */
+export type ExposureCoverageFact = {
+  read: number;
+  rejected: number;
+  skipped: number;
+};
+
+/** 外部地址扫描清单的一项（`exposureFact.external_targets[]`，v4）。 */
+export type ExposureExternalTargetFact = {
+  external_ip: string;
+  family: string;
+  kind: string;
+  sharing?: string | null;
+  port_source: string;
+  scan_state?: string | null;
+  scan_scanned_at?: string | null;
+  scan_expires_at?: string | null;
+  scan_open_ports_count?: number | null;
+  scan_truncated?: boolean | null;
+};
+
+/** 外部地址实测的一条命题（`exposureFact.external_claims[]`，v4）。 */
+export type ExposureExternalClaimFact = {
+  /** `proof` / `disproof` / `undecided`。 */
+  verdict: string;
+  claim: string;
+  evidence: string;
 };
 
 /** 最近一次暴露面调查的扩展事实（`wist.extfact.exposure` 入库后的最新快照）。 */
@@ -214,6 +270,12 @@ export type HostExposureFact = {
   reachability_directions?: ExposureReachabilityDirectionFact[];
   /** 客户外部地址可达性实测（v3 起；旧事实省略）。 */
   external_reachability?: ExposureExternalReachabilityFact[];
+  /** 外部地址实测探测会话元信息（v4 起；旧事实省略）。 */
+  external_probes?: ExposureExternalProbeFact[];
+  /** 外部地址扫描清单（v4 起；旧事实省略）。 */
+  external_targets?: ExposureExternalTargetFact[];
+  /** 外部地址实测命题（v4 起；旧事实省略）。 */
+  external_claims?: ExposureExternalClaimFact[];
   observed_at: string;
   command_id: string;
   topic: string;

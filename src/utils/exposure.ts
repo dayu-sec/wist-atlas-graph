@@ -5,7 +5,10 @@
  * 详情面板与画布主机卡共用这一套，避免两边口径漂移。
  */
 import type {
+  ExposureExternalClaimFact,
+  ExposureExternalProbeFact,
   ExposureExternalReachabilityFact,
+  ExposureExternalTargetFact,
   ExposureReachabilityDirectionFact,
   ExposureReachabilityFact,
   HostExposureFact,
@@ -99,6 +102,45 @@ export const EXPOSURE_INBOUND_MATCH_LABELS: Record<string, string> = {
   source_tuple: '源元组',
   probe_marker: '探测信标',
   legacy: '旧版归属',
+};
+
+/** 外部地址实测探测模式 token → 中文标签。 */
+export const EXPOSURE_PROBE_MODE_LABELS: Record<string, string> = {
+  existing_listener: '探测现有监听端口',
+  test_listener: '探测指定端口',
+};
+
+/** 外部地址类型 token → 中文标签。 */
+export const EXPOSURE_EXTERNAL_KIND_LABELS: Record<string, string> = {
+  eip: '弹性公网 IP',
+  wan_ip: '公网 IP',
+  eni_public_ip: 'ENI 公网 IP',
+  nat_public_ip: 'NAT 公网 IP',
+  load_balancer_vip: '负载均衡 VIP',
+  unknown: '类型未知',
+};
+
+/** 外部地址共享属性 token → 中文标签。 */
+export const EXPOSURE_SHARING_LABELS: Record<string, string> = {
+  dedicated: '独占',
+  shared: '共享',
+  unknown: '共享属性未知',
+};
+
+/** 外部地址扫描状态 token → 中文标签。 */
+export const EXPOSURE_SCAN_STATE_LABELS: Record<string, string> = {
+  cache_hit: '缓存命中',
+  scanned: '已扫描',
+  partial: '扫描不完整',
+  failed: '扫描失败',
+  pending: '扫描未完成',
+};
+
+/** 外部地址实测命题判定 → 中文标签 / 颜色。 */
+export const EXPOSURE_CLAIM_VERDICT_META: Record<string, { label: string; tone: string }> = {
+  proof: { label: '证明', tone: 'text-danger-strong' },
+  disproof: { label: '证伪', tone: 'text-ok-strong' },
+  undecided: { label: '未决', tone: 'text-warn-strong' },
 };
 
 /** 画布上「暴露面信息卡」的网络行数限制（超出给出「另有 N 个网络」）。 */
@@ -330,11 +372,17 @@ export function exposurePanelHeight(exposure: HostExposureFact): number {
     (networks.length > EXPOSURE_PANEL_NETWORK_LIMIT ? 1 : 0);
   const externalGroups = groupExposureExternalReachability(exposure);
   const externalItems = externalGroups.reduce((sum, row) => sum + row.items.length, 0);
+  const probeLines = (exposure.external_probes ?? []).length > 0 ? 2 : 0;
+  const claimLines = (exposure.external_claims ?? []).length;
+  const scanLines = (exposure.external_targets ?? []).length;
   // 84 是内边距 / 标题行 / 表头 / 底部说明的固定开销；每行 18px（10px 字 + 行距）。
-  // 外部地址块：结论行 + 每块判定行 + 逐目标一行；实际高度由宿主渲染后实测回填。
+  // 外部地址块：结论行 + 观测/覆盖 + 每块判定行 + 逐目标一行 + 命题/扫描清单；
+  // 实际高度由宿主渲染后实测回填。
   const externalExtra =
-    externalGroups.length > 0
-      ? 18 + externalGroups.length * 18 + externalItems * 18
+    externalGroups.length > 0 || probeLines > 0 || scanLines > 0
+      ? 18 +
+        (externalGroups.length + claimLines) * 18 +
+        (externalItems + probeLines + scanLines) * 18
       : 0;
   return 84 + Math.max(rows, 1) * 18 + externalExtra;
 }
@@ -388,14 +436,33 @@ function externalFactSummary(fact: ExposureExternalReachabilityFact): string {
   const outcome = EXPOSURE_OUTCOME_META[fact.outcome]?.label ?? fact.outcome;
   if (outcome) parts.push(outcome);
   if (fact.local_port != null) parts.push(`本机端口 ${fact.local_port}`);
+  if (fact.latency_ms != null) parts.push(`耗时 ${fact.latency_ms} ms`);
+  if (fact.marker_ttl != null || fact.marker_tos != null) {
+    const marker: string[] = [];
+    if (fact.marker_ttl != null) marker.push(`TTL ${fact.marker_ttl}`);
+    if (fact.marker_tos != null) {
+      marker.push(`TOS ${fact.marker_tos}（DSCP ${fact.marker_tos >> 2}）`);
+    }
+    parts.push(`信标 ${marker.join(' / ')}`);
+  }
   if (fact.inbound_match) {
     parts.push(EXPOSURE_INBOUND_MATCH_LABELS[fact.inbound_match] ?? fact.inbound_match);
   }
   if (fact.marker_hops != null) parts.push(`跳数 ${fact.marker_hops}`);
   if (fact.dscp_cleared) parts.push('DSCP 已清零');
+  if (fact.hit_ttl != null || fact.hit_tos != null) {
+    const hit: string[] = [];
+    if (fact.hit_ttl != null) hit.push(`TTL ${fact.hit_ttl}`);
+    if (fact.hit_tos != null) hit.push(`TOS ${fact.hit_tos}（DSCP ${fact.hit_tos >> 2}）`);
+    parts.push(`入站 ${hit.join(' / ')}`);
+  }
   const inbound = exposureInboundSummary(fact.local_inbound);
   if (inbound) parts.push(inbound);
-  if (fact.observed_source_ip) parts.push(`源 ${fact.observed_source_ip}`);
+  if (fact.source_ip || fact.source_port != null) {
+    const source = `${fact.source_ip ?? '?'}:${fact.source_port ?? '?'}`;
+    parts.push(`灯塔源 ${source}`);
+  }
+  if (fact.observed_source_ip) parts.push(`观测源 ${fact.observed_source_ip}`);
   if (fact.inbound_ambiguous) parts.push('多条候选/共享入站');
   return parts.join(' · ');
 }
@@ -415,7 +482,13 @@ export function exposureExternalConclusion(exposure: HostExposureFact): string |
   if (confirmed === 0 && notExposed === total) {
     return `结论：${total} 个外部地址端口实测结果中 ${reachable} 个可达；判定这些可达连接未终止在本机（可能停在客户其他主机 / LB / 反代 / NAT），本机在这些外部地址:端口上无暴露面。`;
   }
-  const exposed = confirmed > 0 ? `本机对互联网暴露面：确认暴露 ${confirmed} 个端口；` : '';
+  const exposedFacts = facts.filter((fact) => fact.terminated_at_host === 'confirmed');
+  const exposed =
+    confirmed > 0
+      ? `本机对互联网暴露面：确认暴露 ${confirmed} 个端口（${exposedFacts
+          .map((fact) => `${fact.proto}/${fact.family}/${fact.external_ip}:${fact.port}`)
+          .join('、')}）；`
+      : '';
   return `结论：${exposed}${total} 个外部地址端口实测结果中 ${reachable} 个可达：确认到达本机 ${confirmed} 个、判定未到达本机 ${notExposed} 个、无法确认 ${unconfirmed} 个；可达不等于终止在本机（可能是客户其他主机 / LB / 反代 / NAT）。`;
 }
 
@@ -458,9 +531,14 @@ export function groupExposureExternalReachability(
       const title =
         `${fact.proto}/${fact.family}/${fact.external_ip}:${fact.port}` +
         (summary ? ` · ${summary}` : '') +
+        (fact.kind ? ` · ${EXPOSURE_EXTERNAL_KIND_LABELS[fact.kind] ?? fact.kind}` : '') +
+        (fact.sharing ? ` · ${EXPOSURE_SHARING_LABELS[fact.sharing] ?? fact.sharing}` : '') +
         (fact.port_source ? ` · 端口来源 ${fact.port_source}` : '') +
         (fact.scan_state ? ` · 扫描 ${fact.scan_state}` : '') +
-        (fact.sharing ? ` · ${fact.sharing}` : '');
+        (fact.scan_expires_at ? ` · 缓存过期 ${fact.scan_expires_at}` : '') +
+        (fact.started_at && fact.finished_at
+          ? ` · 窗口 ${fact.started_at} .. ${fact.finished_at}`
+          : '');
       return { target: externalFactTarget(fact), summary, title };
     });
     const evidence = items
@@ -483,4 +561,119 @@ export function groupExposureExternalReachability(
     });
   }
   return rows;
+}
+
+/** 外部地址实测的探测会话文案（与调查报告「观测：」同口径）；旧事实无 probes 时返回 null。 */
+export function exposureExternalProbeSummary(exposure: HostExposureFact): string | null {
+  const probes = exposure.external_probes ?? [];
+  if (probes.length === 0) return null;
+  const facts = exposure.external_reachability ?? [];
+  const externalCount =
+    exposure.external_targets?.length ?? new Set(facts.map((fact) => fact.external_ip)).size;
+  const lines = probes.map((probe) => {
+    const label = exposureProbeLabel(probe);
+    const details: string[] = [];
+    if (probe.mode) details.push(`模式：${EXPOSURE_PROBE_MODE_LABELS[probe.mode] ?? probe.mode}`);
+    if (probe.probe_id) details.push(`任务号 ${probe.probe_id}`);
+    const head = details.length > 0 ? `灯塔 ${label}（${details.join('，')}）` : `灯塔 ${label}`;
+    const scoped = facts.filter((fact) => fact.vantage_id === probe.vantage_id);
+    const results = scoped.length > 0 ? scoped : facts;
+    const confirmed = results.filter((fact) => fact.terminated_at_host === 'confirmed').length;
+    const notExposed = results.filter((fact) => fact.terminated_at_host === 'not_exposed').length;
+    const counts = `外部地址 ${externalCount} 个；结果 ${results.length} 个（确认到达本机 ${confirmed} 个，未到达本机 ${notExposed} 个）`;
+    const window =
+      probe.started_at && probe.finished_at
+        ? `；窗口 ${probe.started_at} .. ${probe.finished_at}`
+        : '';
+    return `观测：${head}；${counts}${window}`;
+  });
+  return lines.join('\n');
+}
+
+/** 外部地址实测的覆盖计数（读到 / 被拒 / 跳过）；无 probes 时返回 null。 */
+export function exposureExternalCoverageSummary(exposure: HostExposureFact): string | null {
+  const probes = exposure.external_probes ?? [];
+  if (probes.length === 0) return null;
+  const total = probes.reduce(
+    (acc, probe) => ({
+      read: acc.read + (probe.coverage?.read ?? 0),
+      rejected: acc.rejected + (probe.coverage?.rejected ?? 0),
+      skipped: acc.skipped + (probe.coverage?.skipped ?? 0),
+    }),
+    { read: 0, rejected: 0, skipped: 0 },
+  );
+  return `覆盖：读到 ${total.read} / 被拒 ${total.rejected} / 跳过 ${total.skipped}`;
+}
+
+/** 外部地址扫描清单的一行。 */
+export type ExposureExternalScanRow = {
+  key: string;
+  ip: string;
+  /** 一行可读的扫描状态：类型/共享/端口来源/扫描状态/开放端口/截断/时间。 */
+  text: string;
+  /** 扫描已完成且确认无开放端口（被跳过探测）；不得读成「未暴露」。 */
+  skipped: boolean;
+};
+
+/** 外部地址扫描清单（v4 `external_targets[]`）；旧事实无该字段时返回空。 */
+export function formatExposureExternalTargets(
+  exposure: HostExposureFact,
+): ExposureExternalScanRow[] {
+  const targets: ExposureExternalTargetFact[] = exposure.external_targets ?? [];
+  return targets.map((target, index) => {
+    const parts: string[] = [];
+    parts.push(EXPOSURE_EXTERNAL_KIND_LABELS[target.kind] ?? target.kind);
+    if (target.sharing) {
+      parts.push(EXPOSURE_SHARING_LABELS[target.sharing] ?? target.sharing);
+    }
+    if (target.scan_state) {
+      parts.push(EXPOSURE_SCAN_STATE_LABELS[target.scan_state] ?? target.scan_state);
+    }
+    parts.push(`端口来源 ${target.port_source}`);
+    if (target.scan_open_ports_count != null) {
+      parts.push(`开放端口 ${target.scan_open_ports_count}`);
+    }
+    if (target.scan_truncated) parts.push('已截断');
+    if (target.scan_scanned_at) parts.push(`扫描于 ${target.scan_scanned_at}`);
+    if (target.scan_expires_at) parts.push(`缓存过期 ${target.scan_expires_at}`);
+    const skipped =
+      target.scan_open_ports_count === 0 &&
+      !target.scan_truncated &&
+      (target.scan_state === 'scanned' || target.scan_state === 'cache_hit');
+    if (skipped) parts.push('无开放端口，未探测');
+    return {
+      key: `${target.external_ip}:${target.port_source}:${index}`,
+      ip: target.external_ip,
+      text: parts.join(' · '),
+      skipped,
+    };
+  });
+}
+
+/** 按判定分组的报告命题（v4 `external_claims[]`）。 */
+export type ExposureExternalClaimGroup = {
+  key: 'proof' | 'disproof' | 'undecided';
+  label: string;
+  tone: string;
+  claims: ExposureExternalClaimFact[];
+};
+
+export function groupExposureExternalClaims(
+  exposure: HostExposureFact,
+): ExposureExternalClaimGroup[] {
+  const claims = exposure.external_claims ?? [];
+  const order: ExposureExternalClaimGroup['key'][] = ['proof', 'disproof', 'undecided'];
+  const groups: ExposureExternalClaimGroup[] = [];
+  for (const key of order) {
+    const items = claims.filter((claim) => claim.verdict === key);
+    if (items.length === 0) continue;
+    const meta = EXPOSURE_CLAIM_VERDICT_META[key] ?? { label: key, tone: 'text-ink-soft' };
+    groups.push({ key, label: meta.label, tone: meta.tone, claims: items });
+  }
+  return groups;
+}
+
+/** 探测会话元信息中的灯塔展示名（无则退回 vantage_id）。 */
+export function exposureProbeLabel(probe: ExposureExternalProbeFact): string {
+  return probe.lighthouse_label?.trim() || probe.vantage_id;
 }

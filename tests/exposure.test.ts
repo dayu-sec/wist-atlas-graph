@@ -3,9 +3,13 @@ import test from 'node:test';
 import {
   EXPOSURE_PANEL_NETWORK_LIMIT,
   exposureExternalConclusion,
+  exposureExternalCoverageSummary,
+  exposureExternalProbeSummary,
   exposureInboundSummary,
   exposureNetworkEvidence,
   exposurePanelHeight,
+  formatExposureExternalTargets,
+  groupExposureExternalClaims,
   groupExposureExternalReachability,
   groupExposureNetworks,
   type HostExposureFact,
@@ -425,4 +429,282 @@ test('外部地址结论：无确认暴露时给出「可达 ≠ 终止在本机
   const rows = groupExposureExternalReachability(exposure);
   assert.match(rows[0].claim, /未终止在本机/);
   assert.equal(exposureExternalConclusion(fact()), null);
+});
+
+test('v4 事实：观测/覆盖/扫描清单/命题与报告同口径', () => {
+  const exposure = fact({
+    external_reachability: [
+      {
+        vantage_id: 'internet',
+        external_ip: '114.132.225.16',
+        family: 'v4',
+        kind: 'wan_ip',
+        sharing: 'dedicated',
+        proto: 'tcp',
+        port: 80,
+        outcome: 'reachable',
+        local_port: 80,
+        terminated_at_host: 'confirmed',
+        local_inbound: 'syn_from_1.14.157.44:39533',
+        port_source: 'scan_cache',
+        observed_source_ip: '114.132.225.16',
+        inbound_match: 'probe_marker',
+        marker_ttl: 202,
+        marker_tos: 52,
+        marker_hops: 6,
+        dscp_cleared: false,
+        latency_ms: 4,
+        started_at: '2026-12-30T07:53:44.004045058Z',
+        finished_at: '2026-12-30T07:53:44.008337466Z',
+        hit_ttl: 196,
+        hit_tos: 52,
+        source_ip: '172.19.0.3',
+        source_port: 42767,
+      },
+      {
+        vantage_id: 'internet',
+        external_ip: '1.14.157.44',
+        family: 'v4',
+        kind: 'eip',
+        sharing: 'unknown',
+        proto: 'tcp',
+        port: 80,
+        outcome: 'reachable',
+        terminated_at_host: 'not_exposed',
+        local_inbound: 'not_observed',
+        port_source: 'scan_cache',
+        observed_source_ip: '114.132.225.16',
+        marker_ttl: 202,
+        marker_tos: 8,
+      },
+    ],
+    external_probes: [
+      {
+        vantage_id: 'internet',
+        lighthouse_label: 'light.alpha.jingang.cloud:2034',
+        probe_id: 'prb_fixture',
+        mode: 'existing_listener',
+        started_at: '2026-12-30T07:53:44.003661574Z',
+        finished_at: '2026-12-30T07:53:46.005239818Z',
+        coverage: { read: 2, rejected: 0, skipped: 1 },
+      },
+    ],
+    external_targets: [
+      {
+        external_ip: '114.132.225.16',
+        family: 'v4',
+        kind: 'wan_ip',
+        sharing: 'dedicated',
+        port_source: 'scan_cache',
+        scan_state: 'cache_hit',
+        scan_scanned_at: '2026-12-30T06:58:42.557091185Z',
+        scan_expires_at: '2026-12-30T07:58:42.557091185Z',
+        scan_open_ports_count: 2,
+        scan_truncated: false,
+      },
+      {
+        external_ip: '1.12.70.187',
+        family: 'v4',
+        kind: 'eip',
+        sharing: 'unknown',
+        port_source: 'scan_cache',
+        scan_state: 'cache_hit',
+        scan_open_ports_count: 0,
+        scan_truncated: false,
+      },
+    ],
+    external_claims: [
+      {
+        verdict: 'proof',
+        claim: 'tcp/v4/114.132.225.16:80 经 NAT/转发终止在本机（terminated_at_host=confirmed）',
+        evidence: '入站 TTL=196（跳数 6 = 202 − 196）；探测信标匹配',
+      },
+      {
+        verdict: 'disproof',
+        claim: '其余 1 个可达的外部 IP:端口 终止在本机',
+        evidence: 'tcp/v4/1.14.157.44:80（DSCP 2）无可归属本机入站 SYN',
+      },
+    ],
+  });
+
+  const probeSummary = exposureExternalProbeSummary(exposure);
+  assert.ok(probeSummary);
+  assert.match(probeSummary ?? '', /light\.alpha\.jingang\.cloud:2034/);
+  assert.match(probeSummary ?? '', /模式：探测现有监听端口/);
+  assert.match(probeSummary ?? '', /任务号 prb_fixture/);
+  assert.match(probeSummary ?? '', /外部地址 2 个；结果 2 个/);
+  assert.match(probeSummary ?? '', /确认到达本机 1 个，未到达本机 1 个/);
+  assert.match(probeSummary ?? '', /窗口 2026-12-30T07:53:44/);
+  assert.equal(
+    exposureExternalCoverageSummary(exposure),
+    '覆盖：读到 2 / 被拒 0 / 跳过 1',
+  );
+
+  const scanRows = formatExposureExternalTargets(exposure);
+  assert.equal(scanRows.length, 2);
+  assert.equal(scanRows[0].skipped, false);
+  assert.match(scanRows[0].text, /开放端口 2/);
+  assert.equal(scanRows[1].skipped, true);
+  assert.match(scanRows[1].text, /无开放端口，未探测/);
+
+  const claimGroups = groupExposureExternalClaims(exposure);
+  assert.deepEqual(
+    claimGroups.map((group) => group.key),
+    ['proof', 'disproof'],
+  );
+  assert.equal(claimGroups[0].claims.length, 1);
+
+  const rows = groupExposureExternalReachability(exposure);
+  assert.match(rows[0].items[0].summary, /耗时 4 ms/);
+  assert.match(rows[0].items[0].summary, /入站 TTL 196/);
+  assert.match(rows[0].items[0].summary, /灯塔源 172\.19\.0\.3:42767/);
+  assert.match(rows[0].items[0].summary, /信标 TTL 202/);
+  assert.match(rows[1].items[0].summary, /DSCP 2/);
+  assert.match(
+    exposureExternalConclusion(exposure) ?? '',
+    /确认暴露 1 个端口（tcp\/v4\/114\.132\.225\.16:80）/, 
+  );
+});
+
+test('旧 v3 事实没有 v4 字段时新辅助函数返回空', () => {
+  const exposure = fact({
+    external_reachability: [
+      {
+        vantage_id: 'internet',
+        external_ip: '10.1.2.3',
+        family: 'v4',
+        kind: 'eip',
+        proto: 'tcp',
+        port: 443,
+        outcome: 'reachable',
+        terminated_at_host: 'not_exposed',
+        local_inbound: 'not_observed',
+        port_source: 'scan_fresh',
+      },
+    ],
+  });
+  assert.equal(exposureExternalProbeSummary(exposure), null);
+  assert.equal(exposureExternalCoverageSummary(exposure), null);
+  assert.deepEqual(formatExposureExternalTargets(exposure), []);
+  assert.deepEqual(groupExposureExternalClaims(exposure), []);
+});
+
+test('有 probes/targets 但 0 条结果时仍给出观测与扫描清单', () => {
+  const exposure = fact({
+    external_reachability: [],
+    external_probes: [
+      {
+        vantage_id: 'internet',
+        lighthouse_label: 'light.alpha.jingang.cloud:2034',
+        probe_id: 'prb_none',
+        mode: 'existing_listener',
+        started_at: '2026-12-30T07:53:44Z',
+        finished_at: '2026-12-30T07:53:46Z',
+        coverage: { read: 0, rejected: 0, skipped: 2 },
+      },
+    ],
+    external_targets: [
+      {
+        external_ip: '1.12.70.187',
+        family: 'v4',
+        kind: 'eip',
+        sharing: 'unknown',
+        port_source: 'scan_cache',
+        scan_state: 'cache_hit',
+        scan_open_ports_count: 0,
+        scan_truncated: false,
+      },
+      {
+        external_ip: '119.91.30.207',
+        family: 'v4',
+        kind: 'eip',
+        sharing: 'unknown',
+        port_source: 'scan_cache',
+        scan_state: 'cache_hit',
+        scan_open_ports_count: 0,
+        scan_truncated: false,
+      },
+    ],
+  });
+  const summary = exposureExternalProbeSummary(exposure);
+  assert.ok(summary);
+  assert.match(summary ?? '', /结果 0 个/);
+  assert.match(summary ?? '', /外部地址 2 个/);
+  assert.equal(exposureExternalCoverageSummary(exposure), '覆盖：读到 0 / 被拒 0 / 跳过 2');
+  const scanRows = formatExposureExternalTargets(exposure);
+  assert.equal(scanRows.length, 2);
+  assert.ok(scanRows.every((row) => row.skipped));
+  assert.ok(exposurePanelHeight(exposure) > exposurePanelHeight(fact()));
+});
+
+test('观测行按 vantage 只统计本灯塔的结果', () => {
+  const exposure = fact({
+    external_reachability: [
+      {
+        vantage_id: 'internet-1',
+        external_ip: '114.132.225.16',
+        family: 'v4',
+        kind: 'wan_ip',
+        proto: 'tcp',
+        port: 80,
+        outcome: 'reachable',
+        terminated_at_host: 'confirmed',
+        local_inbound: 'syn_from_1.14.157.44:39533',
+        port_source: 'scan_cache',
+      },
+      {
+        vantage_id: 'internet-2',
+        external_ip: '114.132.225.16',
+        family: 'v4',
+        kind: 'wan_ip',
+        proto: 'tcp',
+        port: 443,
+        outcome: 'reachable',
+        terminated_at_host: 'not_exposed',
+        local_inbound: 'not_observed',
+        port_source: 'scan_cache',
+      },
+    ],
+    external_probes: [
+      {
+        vantage_id: 'internet-1',
+        probe_id: 'prb_1',
+        coverage: { read: 1, rejected: 0, skipped: 0 },
+      },
+      {
+        vantage_id: 'internet-2',
+        probe_id: 'prb_2',
+        coverage: { read: 1, rejected: 0, skipped: 0 },
+      },
+    ],
+  });
+  const summary = exposureExternalProbeSummary(exposure) ?? '';
+  const lines = summary.split('\n');
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], /prb_1/);
+  assert.match(lines[0], /结果 1 个（确认到达本机 1 个，未到达本机 0 个）/);
+  assert.match(lines[1], /prb_2/);
+  assert.match(lines[1], /结果 1 个（确认到达本机 0 个，未到达本机 1 个）/);
+  assert.equal(exposureExternalCoverageSummary(exposure), '覆盖：读到 2 / 被拒 0 / 跳过 0');
+});
+
+test('扫描清单：截断的地址不能标成「无开放端口未探测」', () => {
+  const exposure = fact({
+    external_targets: [
+      {
+        external_ip: '203.0.113.9',
+        family: 'v4',
+        kind: 'eip',
+        port_source: 'scan_fresh',
+        scan_state: 'partial',
+        scan_open_ports_count: 0,
+        scan_truncated: true,
+      },
+    ],
+  });
+  const scanRows = formatExposureExternalTargets(exposure);
+  assert.equal(scanRows.length, 1);
+  assert.equal(scanRows[0].skipped, false);
+  assert.match(scanRows[0].text, /已截断/);
+  assert.doesNotMatch(scanRows[0].text, /无开放端口/);
 });

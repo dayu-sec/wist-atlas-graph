@@ -4,6 +4,23 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.14.0] - 2026-12-30
+
+### Added
+
+- 暴露面「外部地址」段补齐 `wist.extfact.exposure/v4` 证据，与调查报告同口径：
+  - 添加观测/覆盖行：灯塔展示名、探测模式、任务号、探测窗口与「读到 / 被拒 / 跳过」
+    （`exposureExternalProbeSummary` / `exposureExternalCoverageSummary`）；
+  - 逐目标证据补耗时、探测信标 TTL/DSCP、入站 TTL/TOS、灯塔源元组
+    （`external_reachability[]` v4 字段），悬停提示补地址类型/共享/扫描过期/窗口；
+  - 新增「报告命题与证据」块（`groupExposureExternalClaims`，展示证明/证伪/未决的
+    命题与证据原文）；
+  - 新增「扫描清单」块（`formatExposureExternalTargets`，全量外部地址含 0 开放端口
+    被跳过、截断标记与扫描/过期时间）。
+- 旧 v3 事实没有 v4 字段时上述块自动省略，不影响现有展示。
+- 有 `external_probes` / `external_targets` 但 0 条结果（「外部地址但未返回结果」）时不再整块消失，
+  仍展示观测与扫描清单；`exposurePanelHeight()` 估算计入探测/命题/扫描清单行数。
+
 ## [0.13.2] - 2026-12-30
 
 ### Changed

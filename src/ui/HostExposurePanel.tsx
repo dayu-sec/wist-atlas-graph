@@ -92,7 +92,9 @@ export default function HostExposurePanel({ exposure, onHeightChange }: Props) {
           limit={EXPOSURE_PANEL_NETWORK_LIMIT}
           dense
         />
-        {exposure.external_reachability?.length ? (
+        {exposure.external_reachability?.length ||
+        exposure.external_probes?.length ||
+        exposure.external_targets?.length ? (
           <div className="mt-2 border-t border-line-soft pt-1.5">
             <ExposureExternalTable exposure={exposure} dense />
           </div>
