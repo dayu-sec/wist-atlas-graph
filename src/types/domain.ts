@@ -86,6 +86,15 @@ export type HostTopologyHost = {
   cloudInstanceId?: string | null;
   /** 云账号归属（`vendor:AccountId`）。只有云侧来源才有。 */
   cloudAccount?: string | null;
+  /** 首个内网地址（`privateIps` 首项）；没有则为 `null`。 */
+  ip?: string | null;
+  /** 首个公网地址（`publicIps` 首项）；没有则为 `null`。 */
+  publicIp?: string | null;
+  /** 有效私网地址：端侧观测（physical 层）优先，云侧 `private_ips` 补齐。 */
+  privateIps?: string[] | null;
+  /** 公网地址（WanIP）；EIP 单独建模，不在这里重复。 */
+  publicIps?: string[] | null;
+  ipv6Addresses?: string[] | null;
 };
 
 export type ProcessStateCountDto = {

@@ -4,6 +4,22 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.15.0] - 2026-12-31
+
+### Added
+
+- 主机节点卡展示**内网 IP / 公网 IP**（`hostTopology.host.privateIps` / `publicIps`，
+  老数据或总览视图回落节点属性 `privateIps` / `publicIps`；IPv6 放悬停提示）。
+- 主机详情面板补内网 IP / 公网 IP / IPv6；「网络接口」列表同时展示主机在该网段上的
+  地址（`host_network_assoc.ipAddr`）与 CIDR。
+- 网络接口卡展示主机在该接口上的地址；多主机共享同一网段时不冒用其中一台的地址。
+- 新增 `hostPrivateIps` / `hostPublicIps` / `hostIpv6Addresses` / `formatHostAddresses`
+  工具函数与 `HostTopologyHost` 的 IP 字段类型。
+
+### Changed
+
+- 主机节点卡高度 `228` → `256`，容纳新增的 IP 两行。
+
 ## [0.14.0] - 2026-12-30
 
 ### Added

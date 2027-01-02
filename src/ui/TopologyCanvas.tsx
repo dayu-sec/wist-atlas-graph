@@ -989,14 +989,27 @@ function chooseEffectiveLayout(graph: HostProcessTopologyGraph): ConcreteLayout 
 function buildNetworkHints(graph: HostProcessTopologyGraph | null) {
   const hints = new Map<string, GraphNodeHint>();
   if (!graph) return hints;
+  // 同一网段被多台主机连接时，`ipAddr` 属于各自的主机而不是网段，不能随便显示其中一个。
+  const hostByNetwork = new Map<string, string>();
+  const ambiguous = new Set<string>();
   for (const edge of graph.edges) {
     if (edge.edgeKind !== 'host_network_assoc') continue;
     const ifaceName = edge.properties?.ifaceName;
     const ipAddr = edge.properties?.ipAddr;
     if (typeof ifaceName !== 'string' && typeof ipAddr !== 'string') continue;
+    if (!ambiguous.has(edge.target)) {
+      const previousHost = hostByNetwork.get(edge.target);
+      if (previousHost !== undefined && previousHost !== edge.source) {
+        ambiguous.add(edge.target);
+        hostByNetwork.delete(edge.target);
+      } else if (previousHost === undefined) {
+        hostByNetwork.set(edge.target, edge.source);
+      }
+    }
     hints.set(edge.target, {
-      ifaceName: typeof ifaceName === 'string' ? ifaceName : undefined,
-      ipAddr: typeof ipAddr === 'string' ? ipAddr : undefined,
+      ifaceName:
+        typeof ifaceName === 'string' ? ifaceName : hints.get(edge.target)?.ifaceName,
+      ipAddr: !ambiguous.has(edge.target) && typeof ipAddr === 'string' ? ipAddr : undefined,
     });
   }
   return hints;

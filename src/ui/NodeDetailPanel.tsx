@@ -8,6 +8,7 @@ import type {
 } from '../index';
 import { getNodeStyle } from '../index';
 import { hasAgentd } from '../index';
+import { hostIpv6Addresses, hostPrivateIps, hostPublicIps } from '../index';
 import { formatAddressFamily, foldedServiceInstances, parseTopPrograms } from '../index';
 import { basename, formatCount, formatRelative, truncate } from '../index';
 import { formatMbps, type NodeTelemetry } from '../index';
@@ -320,11 +321,45 @@ export function HostDetail({
   const services = topology.services ?? [];
   const segments = topology.networkSegments ?? [];
   const processGroups = topology.processGroups ?? [];
+  const privateIps = hostPrivateIps(topology.host);
+  const publicIps = hostPublicIps(topology.host);
+  const ipv6Addresses = hostIpv6Addresses(topology.host);
+  const associationsBySegment = new Map<string, { ip: string; iface: string }>();
+  for (const assoc of topology.networkAssocs ?? []) {
+    const segmentId = asString(assoc.network_segment_id) ?? asString(assoc.networkSegmentId);
+    const ip = asString(assoc.ip_addr) ?? asString(assoc.ipAddr);
+    if (!segmentId || !ip) continue;
+    const iface = asString(assoc.iface_name) ?? asString(assoc.ifaceName) ?? '';
+    const layer = asString(assoc.layer) ?? '';
+    const existing = associationsBySegment.get(segmentId);
+    if (!existing || layer === 'physical') {
+      associationsBySegment.set(segmentId, { ip, iface });
+    }
+  }
 
   const basicSection = (
     <Section title="基本信息">
       <Field label="系统">{os || '未采集'}</Field>
       <Field label="架构">{topology.host.arch ?? '未采集'}</Field>
+      <Field label="内网 IP">
+        {privateIps.length > 0 ? (
+          <span className="font-mono text-[10px] break-all">{privateIps.join(', ')}</span>
+        ) : (
+          <span className="text-ink-faint">—</span>
+        )}
+      </Field>
+      <Field label="公网 IP">
+        {publicIps.length > 0 ? (
+          <span className="font-mono text-[10px] break-all">{publicIps.join(', ')}</span>
+        ) : (
+          <span className="text-ink-faint">—</span>
+        )}
+      </Field>
+      {ipv6Addresses.length > 0 ? (
+        <Field label="IPv6">
+          <span className="font-mono text-[10px] break-all">{ipv6Addresses.join(', ')}</span>
+        </Field>
+      ) : null}
       <Field label="机器 ID">
         <span className="font-mono text-[10px] break-all">{topology.host.machineId ?? '—'}</span>
       </Field>
@@ -385,21 +420,43 @@ export function HostDetail({
       ) : (
         <ul className={wide ? 'atlas-grid grid-cols-2 gap-1.5' : 'space-y-1'}>
           {segments.map((segment, index) => {
+            const segmentId = asString(segment.network_segment_id) ?? String(index);
             const name = String(segment.name ?? segment.cidr ?? '-');
+            const cidr = asString(segment.cidr);
             const family = formatAddressFamily(segment.address_family);
+            const association = associationsBySegment.get(segmentId);
             return (
               <li
-                key={`${String(segment.network_segment_id ?? index)}`}
-                className="flex items-center justify-between gap-2 rounded-[8px] bg-elevated px-2.5 py-1.5"
+                key={segmentId}
+                className="rounded-[8px] bg-elevated px-2.5 py-1.5"
               >
-                <span className="truncate font-mono text-[10.5px] text-ink-soft" title={name}>
-                  {truncate(name, 30)}
-                </span>
-                {family && (
-                  <span className="shrink-0 text-[9px] font-medium uppercase tracking-[0.06em] text-ink-faint">
-                    {family}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate font-mono text-[10.5px] text-ink-soft" title={name}>
+                    {truncate(name, 30)}
                   </span>
-                )}
+                  {family && (
+                    <span className="shrink-0 text-[9px] font-medium uppercase tracking-[0.06em] text-ink-faint">
+                      {family}
+                    </span>
+                  )}
+                </div>
+                {association || cidr ? (
+                  <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[9px] leading-3 text-ink-faint">
+                    {association ? (
+                      <span
+                        className="shrink-0 truncate font-mono text-ink-soft"
+                        title={`主机地址 ${association.ip}${association.iface ? ` · ${association.iface}` : ''}`}
+                      >
+                        {association.ip}
+                      </span>
+                    ) : null}
+                    {cidr ? (
+                      <span className="min-w-0 truncate font-mono" title={cidr}>
+                        {cidr}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
               </li>
             );
           })}

@@ -14,6 +14,7 @@ import {
 import { KindGlyph, TerminalGlyph } from './icons';
 import { basename, formatCount, formatRelative } from '../index';
 import { hasAgentd } from '../index';
+import { formatHostAddresses, hostIpv6Addresses, hostPrivateIps, hostPublicIps } from '../index';
 import { formatMbps, type NodeTelemetry } from '../index';
 import type { NodeStatus } from '../index';
 import Sparkline from './Sparkline';
@@ -253,6 +254,14 @@ function HostCard({
   const services = hostTopology?.services.length ?? stats?.services;
 
   const machineId = typeof node.properties.machineId === 'string' ? node.properties.machineId : '';
+  const privateIps = hostPrivateIps(hostTopology?.host, node.properties);
+  const publicIps = hostPublicIps(hostTopology?.host, node.properties);
+  const ipv6Addresses = hostIpv6Addresses(hostTopology?.host, node.properties);
+  const privateIpLine = formatHostAddresses(privateIps) || '—';
+  const publicIpLine = formatHostAddresses(publicIps) || '—';
+  const privateIpTitle = [privateIps.join(', '), ipv6Addresses.join(', ')]
+    .filter(Boolean)
+    .join(' · ');
   const cloudInstance = hostTopology?.host.cloudInstanceId ?? '';
   const cloudAccount = hostTopology?.host.cloudAccount ?? '';
   const cloudLine = cloudInstance
@@ -330,6 +339,24 @@ function HostCard({
             title={machineId}
           >
             {machineId || '—'}
+          </span>
+        </div>
+        <div className="flex gap-2">
+          <span className="w-[46px] shrink-0 text-ink-faint">内网 IP</span>
+          <span
+            className={`min-w-0 flex-1 truncate font-mono text-[9px] ${privateIps.length > 0 ? 'text-ink-soft' : 'text-ink-faint'}`}
+            title={privateIpTitle || '未采集内网地址'}
+          >
+            {privateIpLine}
+          </span>
+        </div>
+        <div className="flex gap-2">
+          <span className="w-[46px] shrink-0 text-ink-faint">公网 IP</span>
+          <span
+            className={`min-w-0 flex-1 truncate font-mono text-[9px] ${publicIps.length > 0 ? 'text-ink-soft' : 'text-ink-faint'}`}
+            title={publicIps.join(', ') || '未采集公网地址'}
+          >
+            {publicIpLine}
           </span>
         </div>
         <div className="flex gap-2">
@@ -421,8 +448,14 @@ function NetworkCard({
   const cidr = String(node.properties.cidr ?? node.label);
   const family = formatAddressFamily(node.properties.addressFamily);
   const iface = hint?.ifaceName;
+  const hostIp = hint?.ipAddr;
   const gateway = typeof node.properties.gatewayIp === 'string' ? node.properties.gatewayIp : '';
-  const networkTitle = [iface ?? '网络接口', cidr, gateway ? `网关 ${gateway}` : null]
+  const networkTitle = [
+    iface ?? '网络接口',
+    hostIp ? `主机 ${hostIp}` : null,
+    cidr,
+    gateway ? `网关 ${gateway}` : null,
+  ]
     .filter(Boolean)
     .join(' · ');
 
@@ -445,8 +478,19 @@ function NetworkCard({
           </span>
           <StatusDot tone={status.tone} label={status.label} />
         </div>
-        <div className="mt-1 flex items-baseline gap-1.5">
-          <span className="truncate font-mono text-[10.5px] leading-4 text-ink-soft" title={networkTitle}>
+        <div className="mt-1 flex min-w-0 items-baseline gap-1.5">
+          {hostIp ? (
+            <span
+              className="shrink-0 truncate font-mono text-[10.5px] leading-4 text-ink-soft"
+              title={`主机地址 ${hostIp}`}
+            >
+              {hostIp}
+            </span>
+          ) : null}
+          <span
+            className={`min-w-0 truncate font-mono leading-4 ${hostIp ? 'text-[9.5px] text-ink-faint' : 'text-[10.5px] text-ink-soft'}`}
+            title={networkTitle}
+          >
             {shortCidr(cidr)}
           </span>
           {!telemetry && family ? (

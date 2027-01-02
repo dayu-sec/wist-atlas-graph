@@ -8,7 +8,7 @@ import type { NodeKind } from '../types/domain';
  * 现在每张卡片上有标题、副标题、计数，尺寸就是信息密度的约束。
  */
 export const NODE_DIMS: Record<NodeKind, { width: number; height: number }> = {
-  HostInventory: { width: 440, height: 228 },
+  HostInventory: { width: 440, height: 256 },
   NetworkDomain: { width: 280, height: 72 },
   NetworkSegment: { width: 256, height: 64 },
   ElasticIp: { width: 200, height: 52 },
