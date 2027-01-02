@@ -4,6 +4,14 @@
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.15.1] - 2027-01-02
+
+### Changed
+
+- 暴露面结果中文文案统一：探测结果「可达」改为「可访问」（outcome 标签、方向结论、
+  外部地址结论/命题、归属标签），区分「可访问（端口有响应）」与「到达本机（数据包到达主机）」；
+  机器 token（`reachable` 等）不变。
+
 ## [0.15.0] - 2026-12-31
 
 ### Added
