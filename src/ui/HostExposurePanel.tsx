@@ -33,7 +33,7 @@ export default function HostExposurePanel({ exposure, onHeightChange }: Props) {
           .join(' ')
       : null;
   const reachableCount = exposure.reachability.filter((row) => row.outcome === 'reachable').length;
-  // 外部地址实测的可达数与「灯塔回连可达」不是一个口径，分开写，不混叫「实测可达」。
+  // 外部地址实测的可访问数与「灯塔回连可访问」不是一个口径，分开写，不混叫「实测可访问」。
   const externalFacts = exposure.external_reachability ?? [];
   const externalReachableCount = externalFacts.filter(
     (row) => row.outcome === 'reachable',
@@ -76,9 +76,9 @@ export default function HostExposurePanel({ exposure, onHeightChange }: Props) {
           {externalListeners !== exposure.listeners.length
             ? `（对外 ${formatCount(externalListeners)}）`
             : ''}{' '}
-          · 灯塔可达 {formatCount(reachableCount)}
+          · 灯塔可访问 {formatCount(reachableCount)}
           {externalFacts.length > 0
-            ? ` · 外部地址可达 ${formatCount(externalReachableCount)}`
+            ? ` · 外部地址可访问 ${formatCount(externalReachableCount)}`
             : ''}
         </span>
         <span className="ml-auto text-[9.5px] text-ink-faint" title={exposure.observed_at}>

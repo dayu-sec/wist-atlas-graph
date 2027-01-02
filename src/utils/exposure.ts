@@ -38,17 +38,17 @@ export const EXPOSURE_SCOPE_LABELS: Record<string, string> = {
 export const EXPOSURE_SCOPE_ORDER: Record<string, number> = { all: 0, specific: 1, loopback: 2 };
 
 export const EXPOSURE_OUTCOME_META: Record<string, { label: string; tone: string }> = {
-  reachable: { label: '可达', tone: 'text-danger-strong' },
+  reachable: { label: '可访问', tone: 'text-danger-strong' },
   refused: { label: '拒绝连接', tone: 'text-ok-strong' },
   timeout: { label: '超时', tone: 'text-ink-mute' },
-  unreachable: { label: '不可达', tone: 'text-ink-mute' },
+  unreachable: { label: '不可访问', tone: 'text-ink-mute' },
   unknown: { label: '未知', tone: 'text-ink-faint' },
 };
 
 export const EXPOSURE_ATTRIBUTION_LABELS: Record<string, string> = {
   direct_interface: '直连网卡',
   verified_path: '已验证路径',
-  reachable_but_unauthenticated: '未认证可达',
+  reachable_but_unauthenticated: '未认证可访问',
   egress_only: '当前仅见出口',
 };
 
@@ -67,11 +67,11 @@ export const EXPOSURE_FAILURE_LABELS: Record<string, string> = {
 export const EXPOSURE_DIRECTION_LABELS: Record<string, string> = {
   bidirectional: '可出可入',
   outbound_only: '可出不可入',
-  outbound_partial_inbound: '可出，入向部分可达',
+  outbound_partial_inbound: '可出，入向部分可访问',
   outbound_inbound_unconfirmed: '可出，入向未确认',
   outbound_inbound_unmeasured: '可出，入向未测',
   outbound_blocked: '不可出，入向未测',
-  outbound_tls_failed: '出向网络可达但 TLS 失败，入向未测',
+  outbound_tls_failed: '出向网络可访问但 TLS 失败，入向未测',
   unknown: '方向未确认',
 };
 
@@ -327,7 +327,7 @@ export function groupExposureNetworks(exposure: HostExposureFact): ExposureNetwo
 export function exposureNetworkEvidence(row: ExposureNetworkRow): string {
   const parts: string[] = [];
   if (row.reachable.length > 0) {
-    parts.push(`可达 ${formatProbePorts(row.reachable)}`);
+    parts.push(`可访问 ${formatProbePorts(row.reachable)}`);
   }
   const outcomeOrder = ['refused', 'timeout', 'unreachable', 'unknown'];
   for (const outcome of outcomeOrder) {
@@ -405,7 +405,7 @@ export type ExposureExternalVerdictRow = {
 export type ExposureExternalFactItem = {
   /** `ip:port` */
   target: string;
-  /** 该目标的实测摘要（可达 · 本机入站 … · 源 …） */
+  /** 该目标的实测摘要（可访问 · 本机入站 … · 源 …） */
   summary: string;
   /** 含端口来源 / 扫描状态 / 共享属性的悬停提示 */
   title: string;
@@ -468,7 +468,7 @@ function externalFactSummary(fact: ExposureExternalReachabilityFact): string {
 }
 
 /**
- * 外部地址可达性结论（与 agentd 调查报告的「结论：」同口径，从结构化事实反推）。
+ * 外部地址可访问性结论（与 agentd 调查报告的「结论：」同口径，从结构化事实反推）。
  * 没有外部地址实测时返回 null。
  */
 export function exposureExternalConclusion(exposure: HostExposureFact): string | null {
@@ -480,7 +480,7 @@ export function exposureExternalConclusion(exposure: HostExposureFact): string |
   const notExposed = facts.filter((fact) => fact.terminated_at_host === 'not_exposed').length;
   const unconfirmed = total - confirmed - notExposed;
   if (confirmed === 0 && notExposed === total) {
-    return `结论：${total} 个外部地址端口实测结果中 ${reachable} 个可达；判定这些可达连接未终止在本机（可能停在客户其他主机 / LB / 反代 / NAT），本机在这些外部地址:端口上无暴露面。`;
+    return `结论：${total} 个外部地址端口实测结果中 ${reachable} 个可访问；判定这些可访问连接未终止在本机（可能停在客户其他主机 / LB / 反代 / NAT），本机在这些外部地址:端口上无暴露面。`;
   }
   const exposedFacts = facts.filter((fact) => fact.terminated_at_host === 'confirmed');
   const exposed =
@@ -489,17 +489,17 @@ export function exposureExternalConclusion(exposure: HostExposureFact): string |
           .map((fact) => `${fact.proto}/${fact.family}/${fact.external_ip}:${fact.port}`)
           .join('、')}）；`
       : '';
-  return `结论：${exposed}${total} 个外部地址端口实测结果中 ${reachable} 个可达：确认到达本机 ${confirmed} 个、判定未到达本机 ${notExposed} 个、无法确认 ${unconfirmed} 个；可达不等于终止在本机（可能是客户其他主机 / LB / 反代 / NAT）。`;
+  return `结论：${exposed}${total} 个外部地址端口实测结果中 ${reachable} 个可访问：确认到达本机 ${confirmed} 个、判定未到达本机 ${notExposed} 个、无法确认 ${unconfirmed} 个；可访问不等于终止在本机（可能是客户其他主机 / LB / 反代 / NAT）。`;
 }
 
 const EXPOSURE_EXTERNAL_CLAIMS: Record<ExposureExternalVerdictRow['key'], (count: number) => string> = {
   confirmed: (count) => `本机对外暴露 ${count} 个端口（terminated_at_host=confirmed）`,
-  not_exposed: (count) => `这 ${count} 个目标未终止在本机（可达 ≠ 终止在本机）`,
+  not_exposed: (count) => `这 ${count} 个目标未终止在本机（可访问 ≠ 终止在本机）`,
   unconfirmed: (count) => `${count} 个目标是否终止在本机未决（terminated_at_host=unconfirmed）`,
 };
 
 /**
- * 外部地址可达性按判定分组：证明（终止在本机）/ 证伪（未到达本机）/ 未决（无法确认）。
+ * 外部地址可访问性按判定分组：证明（终止在本机）/ 证伪（未到达本机）/ 未决（无法确认）。
  * 组内保留逐目标事实（`claim` = 命题，`evidence` = 全部目标的证据）；`title` 附归属依据与信标跳数。
  */
 export function groupExposureExternalReachability(

@@ -147,7 +147,7 @@ export type ExposureListenerFact = {
   process_names?: string[];
 };
 
-/** 主机暴露面扩展事实的一条可达性实测（`exposureFact.reachability[]`）。 */
+/** 主机暴露面扩展事实的一条可访问性实测（`exposureFact.reachability[]`）。 */
 export type ExposureReachabilityFact = {
   vantage_id: string;
   vantage_kind?: string | null;
@@ -181,7 +181,7 @@ export type ExposureReachabilityDirectionFact = {
   failure_class?: string | null;
 };
 
-/** 客户外部地址可达性实测（`exposureFact.external_reachability[]`，v3）。 */
+/** 客户外部地址可访问性实测（`exposureFact.external_reachability[]`，v3）。 */
 export type ExposureExternalReachabilityFact = {
   vantage_id: string;
   vantage_kind?: string | null;
@@ -277,7 +277,7 @@ export type HostExposureFact = {
   reachability: ExposureReachabilityFact[];
   /** 逐灯塔方向结论（v2 起；旧事实省略）。 */
   reachability_directions?: ExposureReachabilityDirectionFact[];
-  /** 客户外部地址可达性实测（v3 起；旧事实省略）。 */
+  /** 客户外部地址可访问性实测（v3 起；旧事实省略）。 */
   external_reachability?: ExposureExternalReachabilityFact[];
   /** 外部地址实测探测会话元信息（v4 起；旧事实省略）。 */
   external_probes?: ExposureExternalProbeFact[];

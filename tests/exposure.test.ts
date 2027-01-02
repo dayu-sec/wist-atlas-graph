@@ -134,7 +134,7 @@ test('暴露面按灯塔侧网络分组：CIDR / 互联网 / 未标注网络', (
     ['10.168.0.0/24', '10.11.0.0/24', '互联网'],
   );
   assert.equal(rows[0].kind, 'internal');
-  assert.deepEqual(rows[0].directionLabels, ['可出，入向部分可达']);
+  assert.deepEqual(rows[0].directionLabels, ['可出，入向部分可访问']);
   assert.deepEqual(
     rows[0].reachable.map((probe) => probe.port),
     [80, 443],
@@ -224,7 +224,7 @@ test('证据摘要只陈述实测与失败分类，不对未达端口下否定�
   });
   const [reachableRow, blockedRow] = groupExposureNetworks(exposure);
   const reachableEvidence = exposureNetworkEvidence(reachableRow);
-  assert.match(reachableEvidence, /可达 tcp\/v4 80/);
+  assert.match(reachableEvidence, /可访问 tcp\/v4 80/);
   assert.match(reachableEvidence, /拒绝连接 tcp\/v4 443/);
   assert.match(reachableEvidence, /直连网卡/);
   assert.match(reachableEvidence, /源 10\.168\.0\.122/);
@@ -299,7 +299,7 @@ test('信息卡高度按网络行数增长，并封顶到展示上限', () => {
   assert.equal(exposurePanelHeight(many), 84 + (EXPOSURE_PANEL_NETWORK_LIMIT + 1) * 18);
 });
 
-test('外部地址可达性按判定分组：证明 / 证伪 / 未决', () => {
+test('外部地址可访问性按判定分组：证明 / 证伪 / 未决', () => {
   const exposure = fact({
     external_reachability: [
       {
@@ -402,11 +402,11 @@ test('外部地址结论与证明/证伪/未决命题同报告口径，证据不
   const conclusion = exposureExternalConclusion(exposure);
   assert.ok(conclusion);
   assert.match(conclusion, /^结论：/);
-  assert.match(conclusion, /11 个外部地址端口实测结果中 11 个可达/);
+  assert.match(conclusion, /11 个外部地址端口实测结果中 11 个可访问/);
   assert.match(conclusion, /确认到达本机 0 个、判定未到达本机 0 个、无法确认 11 个/);
 });
 
-test('外部地址结论：无确认暴露时给出「可达 ≠ 终止在本机」的全否定表述', () => {
+test('外部地址结论：无确认暴露时给出「可访问 ≠ 终止在本机」的全否定表述', () => {
   const exposure = fact({
     external_reachability: [
       {
@@ -521,7 +521,7 @@ test('v4 事实：观测/覆盖/扫描清单/命题与报告同口径', () => {
       },
       {
         verdict: 'disproof',
-        claim: '其余 1 个可达的外部 IP:端口 终止在本机',
+        claim: '其余 1 个可访问的外部 IP:端口 终止在本机',
         evidence: 'tcp/v4/1.14.157.44:80（DSCP 2）无可归属本机入站 SYN',
       },
     ],
